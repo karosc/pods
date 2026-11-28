@@ -144,6 +144,27 @@ cmp -- "fixture-dist/$archive" "repeat-dist/$archive"
 mkdir extracted
 tar --zstd -xf "fixture-dist/$archive" -C extracted
 (cd -- "extracted/$name" && sha256sum -c --strict MANIFEST.sha256 && [[ -x bin/pods ]])
+bundle="extracted/$name"
+cmp -- "$root/README.md" "$bundle/README.md"
+cmp -- "$root/LICENSE" "$bundle/licenses/LICENSE"
+cmp -- "$root/packaging/third-party-licenses.txt" "$bundle/licenses/third-party-licenses.txt"
+for file in README.md licenses/LICENSE licenses/third-party-licenses.txt; do
+    grep -Fqx -- "$(cd -- "$bundle" && sha256sum -- "$file")" "$bundle/MANIFEST.sha256"
+done
+[[ $(cd -- "$bundle/licenses" && find . -mindepth 1 | sort) == $'./LICENSE\n./third-party-licenses.txt' ]]
+tar --zstd --numeric-owner -tvf "fixture-dist/$archive" > listing.log
+new_entries=4
+owned=0
+# Sample input: -rw-r--r-- 0/0 1078 1970-01-01 00:00 pods-linux-x86_64-1.0.0/licenses/LICENSE
+while read -r _ owner _ _ _ path; do
+    case $path in
+        "$name"/README.md|"$name"/licenses/|"$name"/licenses/LICENSE|"$name"/licenses/third-party-licenses.txt)
+            [[ $owner == 0/0 ]]
+            owned=$((owned + 1))
+            ;;
+    esac
+done < listing.log
+((owned == new_entries))
 bundled_plasma="extracted/$name/plasma-widget/$plasma_id"
 for file in metadata.json contents/config/main.xml contents/config/config.qml \
     contents/ui/main.qml contents/ui/PodsModel.js contents/ui/CompactRepresentation.qml \
@@ -164,10 +185,118 @@ cp -a -- "extracted/$name" "$bad_bundle"
 printf 'corrupt\n' > "$bad_bundle/plugin/Panel.qml"
 expect_error 'MANIFEST.sha256' "$bad_bundle/install.sh"
 cp -- "extracted/$name/plugin/Panel.qml" "$bad_bundle/plugin/Panel.qml"
+printf 'tampered\n' >> "$bad_bundle/licenses/third-party-licenses.txt"
+expect_error 'MANIFEST.sha256' "$bad_bundle/install.sh"
+cp -- "$bundle/licenses/third-party-licenses.txt" "$bad_bundle/licenses/third-party-licenses.txt"
+printf 'stray\n' > "$bad_bundle/licenses/NOTICE"
+expect_error 'MANIFEST.sha256' "$bad_bundle/install.sh"
+rm -- "$bad_bundle/licenses/NOTICE"
+ln -sf -- ../README.md "$bad_bundle/licenses/LICENSE"
+expect_error 'unexpected bundle symlink' "$bad_bundle/install.sh"
+cp --remove-destination -- "$bundle/licenses/LICENSE" "$bad_bundle/licenses/LICENSE"
+ln -sf -- licenses/LICENSE "$bad_bundle/README.md"
+expect_error 'unexpected bundle symlink' "$bad_bundle/install.sh"
+cp --remove-destination -- "$bundle/README.md" "$bad_bundle/README.md"
+manifest="$bad_bundle/MANIFEST.sha256"
+mv -- "$bad_bundle/licenses/third-party-licenses.txt" "$fixture/third-party-licenses.txt"
+grep -Fv -- '  licenses/third-party-licenses.txt' "$bundle/MANIFEST.sha256" > "$manifest"
+expect_error 'licenses/third-party-licenses.txt' "$bad_bundle/install.sh"
+mv -- "$fixture/third-party-licenses.txt" "$bad_bundle/licenses/third-party-licenses.txt"
+printf 'stray\n' > "$bad_bundle/licenses/NOTICE"
+notice_hash=$(cd -- "$bad_bundle" && sha256sum -- licenses/NOTICE)
+# Sample input: <64 hex digits><two spaces>licenses/LICENSE, one line per bundle file.
+while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ $line == *'  licenses/LICENSE' ]]; then printf '%s\n' "$notice_hash"; fi
+done < "$bundle/MANIFEST.sha256" > "$manifest"
+expect_error 'unexpected licence file: licenses/NOTICE' "$bad_bundle/install.sh"
+rm -- "$bad_bundle/licenses/NOTICE"
+cp -- "$bundle/MANIFEST.sha256" "$manifest"
+mkdir -- "$fixture/licences-aside"
+mv -- "$bad_bundle/licenses/LICENSE" "$bad_bundle/licenses/third-party-licenses.txt" "$fixture/licences-aside"
+expect_error 'licenses/LICENSE: No such file' "$bad_bundle/install.sh"
+mv -- "$fixture/licences-aside/LICENSE" "$fixture/licences-aside/third-party-licenses.txt" "$bad_bundle/licenses"
 printf 'corrupt\n' >> "$bad_bundle/plasma-widget/$plasma_id/contents/ui/main.qml"
 expect_error 'MANIFEST.sha256' "$bad_bundle/install.sh"
 rm -- "$bad_bundle/VERSION"
 expect_error 'bundle is missing VERSION' "$bad_bundle/install.sh"
+
+printf '%s\n' 'Testing the third-party licence guard against a changed Cargo.lock'
+stale="$fixture/stale"
+mkdir -p -- "$stale/crates/daemon"
+cp -a -- "$root"/{packaging,Cargo.lock,README.md,LICENSE,manifest.json,*.qml,*.js,preview.png} "$stale"
+cp -- "$root/crates/daemon/Cargo.toml" "$stale/crates/daemon"
+"$stale/packaging/third-party-licenses.sh" --check
+printf '\n[[package]]\nname = "unlisted"\nversion = "0.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' >> "$stale/Cargo.lock"
+expect_error 'is stale for' "$stale/packaging/package.sh" --binary "$fixture/pods-good" --output "$fixture/stale-dist"
+
+printf '%s\n' 'Testing the third-party licence generator against cargo tree output'
+generator="$fixture/generator"
+mkdir -p -- "$generator/cargo-stub" "$generator/registry/dual-1.0.0" "$generator/registry/solo-2.0.0"
+cp -a -- "$root"/{packaging,Cargo.lock} "$generator"
+printf 'dual licence text\n' > "$generator/registry/dual-1.0.0/LICENSE-MIT"
+printf 'solo licence text\n' > "$generator/registry/solo-2.0.0/LICENSE"
+cat > "$generator/cargo-stub/cargo" <<'STUB'
+#!/bin/sh
+set -eu
+case $1 in
+    tree) cat -- "$FAKE_CARGO_TREE" ;;
+    metadata) [ -n "${FAKE_CARGO_NO_METADATA:-}" ] || printf '{"manifest_path":"%s/registry/dual-1.0.0/Cargo.toml"},{"manifest_path":"%s/registry/solo-2.0.0/Cargo.toml"}\n' "$FAKE_CARGO_ROOT" "$FAKE_CARGO_ROOT" ;;
+esac
+STUB
+chmod 0755 -- "$generator/cargo-stub/cargo"
+fake_cargo=(env PATH="$generator/cargo-stub:$PATH" FAKE_CARGO_TREE="$generator/tree" FAKE_CARGO_ROOT="$generator")
+printf 'dual v1.0.0|ISC AND (Apache-2.0 OR ISC)\ndual v1.0.0|ISC AND (Apache-2.0 OR ISC) (*)\npods v1.0.0 (%s/crates/daemon)|MIT\n' "$generator" > "$generator/tree"
+"${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh"
+generated="$generator/packaging/third-party-licenses.txt"
+separators_per_crate=2
+grep -Fqx -- 'dual 1.0.0 (ISC AND (Apache-2.0 OR ISC))' "$generated"
+grep -Fqx -- 'dual licence text' "$generated"
+[[ $(grep -cx -- '================================================================' "$generated") == "$separators_per_crate" ]]
+"$generator/packaging/third-party-licenses.sh" --check
+one_crate="$generator/one-crate.txt"
+cp -- "$generated" "$one_crate"
+printf 'dual v1.0.0|ISC AND (Apache-2.0 OR ISC)\nsolo v2.0.0|MIT\n' > "$generator/tree"
+"${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh"
+"${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh" --verify
+two_crates="$generator/two-crates.txt"
+cp -- "$generated" "$two_crates"
+[[ $(< "$two_crates") == "$(< "$one_crate")"* && $(< "$two_crates") == *'solo licence text' ]]
+cp -- "$one_crate" "$generated"
+expect_error 'does not match a fresh generation' "${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh" --verify
+cmp -- "$one_crate" "$generated"
+header_lines=3
+head -n "$header_lines" "$two_crates" > "$generated"
+expect_error 'does not match a fresh generation' "${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh" --verify
+leftover_scratch=$(find "$generator/packaging" -name '.third-party-licenses.*')
+[[ -z $leftover_scratch ]]
+printf 'pods v1.0.0 (%s/crates/daemon)|MIT\n' "$generator" > "$generator/tree"
+expect_error 'cargo tree listed no crates' "${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh"
+printf 'dual v1.0.0|MIT\ngit v0.1.0 (https://example.com/git#abc)|MIT\n' > "$generator/tree"
+expect_error 'unsupported crate source: git v0.1.0' "${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh"
+printf 'dual v1.0.0|MIT\nexternal v0.1.0 (/elsewhere/external)|MIT\n' > "$generator/tree"
+expect_error 'unsupported crate source: external v0.1.0' "${fake_cargo[@]}" "$generator/packaging/third-party-licenses.sh"
+mkdir -- "$generator/digest-stub"
+printf '#!/bin/sh\nexit 42\n' > "$generator/digest-stub/sha256sum"
+chmod 0755 -- "$generator/digest-stub/sha256sum"
+printf 'dual v1.0.0|MIT\n' > "$generator/tree"
+expect_error 'could not compute registry digest for' "${fake_cargo[@]}" PATH="$generator/digest-stub:$generator/cargo-stub:$PATH" \
+    "$generator/packaging/third-party-licenses.sh"
+printf 'header\nheader\nCargo.lock registry digest: \n' > "$generated"
+expect_error 'could not compute registry digest for' env PATH="$generator/digest-stub:$PATH" \
+    "$generator/packaging/third-party-licenses.sh" --check
+expect_error 'listed no manifest paths for' "${fake_cargo[@]}" FAKE_CARGO_NO_METADATA=1 "$generator/packaging/third-party-licenses.sh"
+mkdir -- "$generator/sort-stub"
+cat > "$generator/sort-stub/sort" <<'STUB'
+#!/bin/sh
+set -eu
+output=$("$FAKE_REAL_SORT" "$@")
+[ -z "$output" ] || printf '%s\n' "$output"
+case $output in */LICENSE-MIT*) exit 3 ;; esac
+STUB
+chmod 0755 -- "$generator/sort-stub/sort"
+expect_error 'could not list licence files in' "${fake_cargo[@]}" PATH="$generator/sort-stub:$generator/cargo-stub:$PATH" \
+    FAKE_REAL_SORT="$(command -v sort)" "$generator/packaging/third-party-licenses.sh"
 
 printf '%s\n' 'Testing source checkout, legacy migration, and PATH idempotency'
 expect_error 'missing executable' "$install" --binary "$fixture/no-such-binary"
@@ -395,10 +524,24 @@ rm -- "web/$archive"
 tar --zstd --transform="s|^benign$|$name/plasma-widget/$plasma_id/contents/extra.sh|" -cf "web/$archive" -C unsafe benign
 (cd -- web && sha256sum -- "$archive" > "$sha_name")
 expect_error 'unsafe archive path' sh "$web_install" --version "$version"
-cp -- "fixture-dist/$archive" "fixture-dist/$sha_name" web/
+rm -- "$fixture/web/$archive"
+tar --zstd --transform="s|^benign$|$name/licenses/NOTICE|" -cf "web/$archive" -C unsafe benign
+(cd -- web && sha256sum -- "$archive" > "$sha_name")
+expect_error 'unsafe archive path' sh "$web_install" --version "$version"
+rm -- "$fixture/web/$archive"
+missing="$fixture/licence-missing"
+mkdir -- "$missing"
+cp -a -- "$bundle" "$missing/$name"
+rm -- "$missing/$name/licenses/third-party-licenses.txt"
+grep -Fv -- '  licenses/third-party-licenses.txt' "$bundle/MANIFEST.sha256" > "$missing/$name/MANIFEST.sha256"
+tar --zstd --owner=0 --group=0 --numeric-owner -cf "web/$archive" -C "$missing" "$name"
+(cd -- web && sha256sum -- "$archive" > "$sha_name")
 printf -v terminal_cmd 'sh %q --version %q' "$web_install" "$version"
+expect_error 'licenses/third-party-licenses.txt' script -qe -c "$terminal_cmd" /dev/null < /dev/null
+cp -- "fixture-dist/$archive" "fixture-dist/$sha_name" web/
 script -qe -c "$terminal_cmd" /dev/null < /dev/null
 [[ $("$HOME/.local/bin/pods" --version) == "pods $version" ]]
+[[ ! -e $app/current/licenses && ! -e $app/current/README.md ]]
 [[ -f outside/keys.json && $(< outside/keys.json) == outside ]]
 "$root/setup" --uninstall --keep-keys
 
