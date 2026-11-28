@@ -1,6 +1,6 @@
 # Contributing
 
-Pods has a single pure-Rust Linux daemon and desktop surfaces for Omarchy,
+Pods has a single Linux daemon, written in Rust, and desktop surfaces for Omarchy,
 GNOME Shell, KDE Plasma 6, and StatusNotifierItem trays. The project lives at
 [superultrainc/pods](https://github.com/superultrainc/pods).
 
@@ -18,8 +18,25 @@ panel being edited at all.
 
 ## Build and test
 
-The Rust workspace gate runs the same checks as the hosted `ci-ok` job apart
-from the workflow audit.
+`cargo xtask ci` is the Rust part of the hosted checks. It runs five gates in
+order and stops at the first that fails: `cargo fmt --all --check`,
+`cargo clippy`, the test suite under `cargo nextest`, the doc tests and
+`cargo deny check`.
+
+The gate needs these on the machine first:
+
+- Rust through [rustup](https://rustup.rs), a C compiler, which Rust uses to
+  link, and GNU binutils, whose `objcopy` and `readelf` the tests run. On
+  Ubuntu 24.04 the last two come with
+  `sudo apt-get install build-essential binutils`.
+- The PipeWire runtime library `libpipewire-0.3.so.0`, which the workspace
+  links, and the programs `pipewire`, `pw-cli`, `pw-dump`, `pw-link`, `pw-play`
+  and `pw-record`, because the audio tests start a private PipeWire server. On
+  Ubuntu 24.04 the hosted `test` job gets both with
+  `sudo apt-get install pipewire pipewire-bin`. No development headers are
+  needed.
+- `dbus-daemon` on `PATH`, because the D-Bus tests start a private bus.
+- `cargo-nextest` and `cargo-deny`, which the first line below installs once.
 
 ```bash
 cargo install --locked cargo-nextest cargo-deny
@@ -27,9 +44,19 @@ cargo xtask ci
 ```
 
 `rust-toolchain.toml` pins the compiler, `rustfmt` and `clippy`, so rustup fetches
-those by itself. `cargo-nextest` and `cargo-deny` are separate tools and need the
-install line once; without them the gate stops at the first one missing. The D-Bus
-tests start a private `dbus-daemon`, so it must be on `PATH` as well.
+those by itself. Without `cargo-nextest` or `cargo-deny` the gate stops at the
+gate that needs it.
+
+The hosted `ci-ok` check covers more than this gate. Its `fast` job always
+audits the workflows and refuses a tracked symlink. Six more checks run on top
+of those two: the Deno tests, the lint and tests of the packaging scripts, a
+check of the systemd unit, and three jobs. The `slow` job runs the tests marked
+ignored in the `pods` and `xtask` packages. The `pw-ffi` job checks that the
+generated PipeWire bindings match the headers. The `sanitize` job runs the
+`pods-pw` tests under the address sanitizer. On a pull request, each of the six
+runs only when the change touches a path on its list, and the `run-slow` label
+also starts `slow`. Every other event runs all six. The lists are in the
+`changes` job of `.github/workflows/ci.yml`.
 
 Git hooks are optional and run the same gates. With [hk](https://hk.jdx.dev) 2.4.0 or
 newer installed, `hk install` in your clone sets them up from `hk.pkl`: a commit runs
@@ -40,13 +67,16 @@ records: a commit is refused while the tree differs from the index, a push while
 differs from the checked out commit, and either while an untracked file is present.
 A push is judged by the checked out commit, so push the branch you have checked out.
 
-The plugin's `Model.js` has its own suite, which the hosted `plugin` job runs:
-`deno test --allow-read tests/model.test.js`. The real `Service.qml` runs in the
-real Quickshell through [tests/harness](tests/harness/README.md), against a state
-directory the run makes; it needs a desktop session.
+The plugin's `Model.js` has its own suite, which the hosted `fast` job runs
+with the other Deno tests. With Deno installed, run it yourself:
+`deno test --allow-read tests/model.test.js`. The real `Service.qml` runs in
+the real Quickshell through
+[tests/harness](tests/harness/README.md), against a state directory the run
+makes; it needs a desktop session.
 
 Run `tests/packaging.sh` to exercise the installers and archive in a temporary
-home. It uses Python 3 for a loopback HTTP server and `script` for a test terminal.
+home. It needs `zstd` and `curl`, Python 3 for a loopback HTTP server and
+`script` for a test terminal.
 
 A release build of the daemon must pass
 `cargo xtask release-check target/release/pods <version>`, which the release
@@ -78,8 +108,10 @@ If something genuinely cannot be driven (a suspend cycle, a controller quirk you
 do not own), say so plainly in the PR and describe what you did instead. That is
 an accepted answer here. Claiming a test you did not run is not.
 
-The Rust daemon's link has its own hardware checks, `cargo xtask hw link`, run by
-hand on a machine with AirPods; [docs/hardware-tests.md](docs/hardware-tests.md) says how.
+The Rust daemon's link has its own hardware checks. A person runs them by hand
+on a machine with AirPods, from release builds of `pods` and `xtask`:
+`./xtask hw link --binary ./pods`.
+[docs/hardware-tests.md](docs/hardware-tests.md) says how.
 
 ## House style
 
@@ -109,10 +141,19 @@ clever, and clever loses to boring even when it is shorter.
 Review applies these, so a finding or a change that contradicts one is answered
 with the fact rather than with more code:
 
-- One box, one user, one desktop session. This is a Linux desktop plugin, not a
-  service, and code for other shapes is not wanted.
-- `connected` means the L2CAP audio link, not the daemon. Battery keeps arriving
-  over BLE while `connected` is false, which is the pods-in-case case.
+- One machine, one user, one desktop session. Pods is a per-user desktop daemon
+  and its displays, not a system service, and code for other shapes is not
+  wanted.
+- "The C++ daemon" in a comment or a test name is the daemon the earlier
+  Omarchy plugin shipped, up to its release 1.3.6. Pods restarted its version
+  numbers at 1.0. From an install of that daemon the Rust daemon carries over
+  two settings, the ear detection behaviour and the notification switch, and
+  the two proximity keys, all read from `AirPodsTrayApp.conf`. It writes every
+  key of that daemon's status document and still answers its one-verb socket
+  dialect. That daemon's other settings are not carried over.
+- `connected` means the AAP control link, not the daemon. While it is false,
+  battery can still arrive from BLE adverts that match the saved proximity
+  keys, including while the AirPods are in the case.
 - `qs.Ui` and `qs.Commons` come from `/usr/share/omarchy/shell/`. They are not
   missing imports and not this repo's to change.
 - Volume, output device, connect, disconnect and forget are deliberately absent
@@ -124,33 +165,30 @@ with the fact rather than with more code:
 - Conventional subject, 60 characters or less: `fix:`, `feat:`, `docs:`,
   `test:`, `chore:`. The body explains why, in two to four lines, not what the
   diff already shows.
-- **Your commits keep your name.** Maintainer review fixes land as separate
-  commits on top of yours, so leave "Allow edits from maintainers" ticked.
+- **Your work keeps your name.** Maintainers merge with GitHub's squash merge,
+  which credits the pull request's author. If your branch is on a personal
+  fork, you may tick "Allow edits from maintainers" so a maintainer can push a
+  review fix to it. That is optional.
 - **No AI attribution anywhere**: no `Co-Authored-By` for a tool, no "Generated
   with" line, in commits, PR bodies or comments. Tools are welcome here, bylines
   for them are not.
-- One concern per PR. The A2DP race and the control link recovery arrived as two
-  PRs from the same author and that is exactly right.
+- One concern per PR. Two unrelated fixes from the same author are two PRs.
 - The PR body should carry the reproduction, the fix in a sentence, and what you
   ran to check it.
 
 ## How review works here
 
-Every PR gets an adversarial review: several reviewers read the diff cold and
-independently, and anything only one of them saw must then survive a reviewer
-whose whole job is to destroy it. Expect findings, including on work that is
-correct.
+Every PR is reviewed by a maintainer, and an automated reviewer comments on the
+diff as well. Expect findings, including on work that is correct.
 
 Each finding ends one of two ways. It is **fixed**, or it is **rebutted** with
-evidence and an arbiter rules on the rebuttal. Rebutting is normal and often the
-right answer: several findings on recent PRs were closed by naming a platform
-fact or by a measurement on the box, and one was closed by pointing at the line
-of code the reviewer had assumed was missing. Do not change code you believe is
+evidence and a maintainer rules on the rebuttal. Rebutting is normal and often
+the right answer: name the platform fact, show the measurement, or point at the
+line of code the reviewer assumed was missing. Do not change code you believe is
 correct just to close a finding faster, and do not expect a finding to stick just
 because it sounds serious.
 
-Merges use a rebase, never a squash, so contributor authorship survives in the
-history.
+A merged pull request lands on `main` as one squash commit.
 
 ## Security
 

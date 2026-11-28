@@ -71,15 +71,19 @@ await() {
 }
 ```
 
-The released `Service.qml` for a negative control:
+A negative control runs the released `Service.qml` of 1.3.6, the last release
+of the earlier Omarchy plugin, before Pods restarted its version numbers at 1.0.
+This repository's history does not hold that release, so this arm is only for
+someone who already has its `Service.qml` and `Model.js`. Copy them from a
+machine that still runs 1.3.6 into a directory of your own and point `old` at
+it:
 
 ```bash
+old=/path/to/1.3.6 # holds Service.qml and Model.js
 mkdir -p "$run/old"
-git show v1.3.6:Service.qml > "$run/old/Service.qml"
-git show v1.3.6:Model.js > "$run/old/Model.js"
-cp tests/harness/shell.qml "$run/old/"
-ln -s pods "$run/state/librepods" # legacy install
-ln -s pods-ctl "$run/bin/librepods-ctl" # legacy install
+cp "$old/Service.qml" "$old/Model.js" tests/harness/shell.qml "$run/old/"
+ln -s pods "$run/state/librepods" # the state directory 1.3.6 reads
+ln -s pods-ctl "$run/bin/librepods-ctl" # the client 1.3.6 runs
 ```
 
 and `-p "$run/old"` in place of `-p "$run/config"` below. The two links give
