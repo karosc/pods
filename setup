@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ ${1:-} == --uninstall ]]; then
+    shift
+    exec "$root/packaging/uninstall.sh" "$@"
+fi
+exec "$root/packaging/install.sh" "$@"
