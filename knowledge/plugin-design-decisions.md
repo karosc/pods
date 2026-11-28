@@ -45,8 +45,11 @@ would be a knob nobody turns.
 
 # No polling at all, measured
 
-The panel watches `$XDG_STATE_HOME/pods/status.json` with a `FileView` and
-runs no process while idle. An earlier design polled `pods-ctl status` on a
+The panel watches `$XDG_STATE_HOME/pods/status.json` with a `FileView`. It
+waits for file changes instead of polling. A file change calls `refresh`,
+which starts a `head` read or queues one if a read is active. The panel also
+refreshes at startup, when the watch rearms, when the hold expires and when a
+command fails. An earlier design polled `pods-ctl status` on a
 `refreshIntervalSec` manifest setting; the daemon gained a state file instead,
 so the setting, its clamp and the timer were all deleted.
 
@@ -63,9 +66,10 @@ A click writes the new value locally and records the field as pending, so the
 control moves at once. An incoming read cannot overwrite that field until the
 daemon reports the same value, which stops a write already in flight from
 snapping the control back. The hold is one 4000 ms `settleTimer`, and when it
-expires it re-reads the file as well as dropping the hold, because a verb the
-pods ignored changes nothing and the daemon dedupes its writes against the last
-line, so no watch would ever fire to correct the display.
+expires it re-reads the file as well as dropping the hold. `Hub::publish`
+drops a `State` equal to the last one, and the file writer serialises every
+update it does receive. A command that leaves the daemon's state as it was
+therefore produces no write, so no watch would fire to correct the display.
 
 # Behaviours that are not this plugin's
 
