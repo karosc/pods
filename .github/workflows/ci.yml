@@ -48,6 +48,8 @@ jobs:
           fi
           rust=false pw_ffi=false pw_sanitize=false plugin=false packaging=false licenses=false slow=false
           if [ "$HAS_SLOW_LABEL" = true ]; then slow=true; fi
+          # Read before the loop, so a failed git diff stops this step instead of leaving every list unmatched.
+          changed=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
           while IFS= read -r path; do
             case "$path" in
               crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|rustfmt.toml|clippy.toml|deny.toml|hk.pkl|.cargo/*|.config/nextest.toml|.github/workflows/ci.yml|packaging/systemd/podsd.service|packaging/package/*.service|Model.js|packaging/plasma-widget/com.superwhisper.pods/contents/ui/PodsModel.js|docs/protocol-1.md|docs/dbus-api.md)
@@ -66,7 +68,7 @@ jobs:
                 plugin=true ;;
             esac
             case "$path" in
-              packaging/*|setup|tests/packaging.sh|tests/setup-user.sh|tests/verify-release.sh|manifest.json|*.qml|*.js|preview.png|crates/daemon/Cargo.toml|.github/workflows/ci.yml)
+              packaging/*|setup|tests/packaging.sh|tests/setup-user.sh|tests/verify-release.sh|tests/ci-filter.sh|manifest.json|*.qml|*.js|preview.png|crates/daemon/Cargo.toml|.github/workflows/ci.yml)
                 packaging=true ;;
             esac
             case "$path" in
@@ -74,10 +76,10 @@ jobs:
                 licenses=true ;;
             esac
             case "$path" in
-              crates/daemon/tests/*_slow.rs|.config/nextest.toml)
+              crates/daemon/tests/*_slow.rs|crates/daemon/tests/support/*|.config/nextest.toml)
                 slow=true ;;
             esac
-          done < <(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
+          done <<< "$changed"
           printf 'rust=%s\npw_ffi=%s\npw_sanitize=%s\nplugin=%s\npackaging=%s\nlicenses=%s\nslow=%s\n' \
             "$rust" "$pw_ffi" "$pw_sanitize" "$plugin" "$packaging" "$licenses" "$slow" >> "$GITHUB_OUTPUT"
 
@@ -130,16 +132,17 @@ jobs:
           sudo apt-get update && sudo apt-get install --yes --no-install-recommends shellcheck zstd
           # The lint findings are those of this ShellCheck release: a later Ubuntu revision of 0.9.0 passes, another version stops here.
           dpkg-query --show --showformat='${Version}\n' shellcheck | grep --quiet '^0\.9\.0-'
-          for script in packaging/*.sh packaging/package/setup-user setup tests/packaging.sh tests/setup-user.sh; do
+          for script in packaging/*.sh packaging/package/setup-user setup tests/packaging.sh tests/setup-user.sh tests/ci-filter.sh; do
             if [ "$script" = packaging/web-install.sh ]; then
               sh -n "$script"
             else
               bash -n "$script"
             fi
           done
-          shellcheck -x packaging/*.sh packaging/package/setup-user setup tests/packaging.sh tests/setup-user.sh
+          shellcheck -x packaging/*.sh packaging/package/setup-user setup tests/packaging.sh tests/setup-user.sh tests/ci-filter.sh
           tests/packaging.sh
           tests/setup-user.sh
+          tests/ci-filter.sh
       # The packaging step above refreshed the package lists and installed ShellCheck.
       - if: needs.changes.outputs.packaging == 'true'
         run: |
