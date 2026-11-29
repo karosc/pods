@@ -51,7 +51,7 @@ The hosted `ci-ok` check covers more than this gate. Its `fast` job always
 audits the workflows and refuses a tracked symlink. Seven more checks run on top
 of those two: the Deno tests, the lint and tests of the packaging scripts, a
 fresh generation of `packaging/third-party-licenses.txt` compared with the
-committed file, a check of the systemd unit, and three jobs. The `slow` job
+committed file, checks of the systemd units, and three jobs. The `slow` job
 runs the tests marked
 ignored in the `pods` and `xtask` packages. The `pw-ffi` job checks that the
 generated PipeWire bindings match the headers. The `sanitize` job runs the
@@ -78,7 +78,8 @@ makes; it needs a desktop session.
 
 Run `tests/packaging.sh` to exercise the installers and archive in a temporary
 home. It needs `zstd` and `curl`, Python 3 for a loopback HTTP server and
-`script` for a test terminal.
+`script` for a test terminal. Run `tests/setup-user.sh` to exercise the
+packaged per-user setup against stub commands, in homes it makes.
 
 A release build of the daemon must pass
 `cargo xtask release-check target/release/pods <version>`, which the release
