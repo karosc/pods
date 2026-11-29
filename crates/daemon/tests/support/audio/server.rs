@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::support::audio::protocol::{
     AuthReply, ChannelVolume, Command, CommandTag, DEFAULT_SINK, DeviceLookup, MAX_VERSION,
@@ -90,6 +90,12 @@ enum Replies {
     Holding,
 }
 
+/// One command the fake received, and when it recorded it.
+pub(super) struct Recorded {
+    pub(super) asked: Asked,
+    pub(super) at: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     sinks: Vec<Sink>,
@@ -98,7 +104,7 @@ pub(super) struct State {
     pub(super) cards: Cards,
     pub(super) listed_clients: Clients,
     pub(super) capture: Capture,
-    pub(super) requests: Vec<Asked>,
+    pub(super) recorded: Vec<Recorded>,
     clients: Vec<Client>,
     next_client: u32,
     threads: Vec<JoinHandle<()>>,
@@ -194,11 +200,18 @@ impl State {
     }
 
     fn record(&mut self, asked: Asked) {
-        if self.requests.len() >= REQUESTS_MAX {
+        if self.recorded.len() >= REQUESTS_MAX {
             self.fail(format!("more than {REQUESTS_MAX} requests"));
             return;
         }
-        self.requests.push(asked);
+        let at = Instant::now();
+        self.recorded.push(Recorded { asked, at });
+    }
+
+    /// Every command received, in order.
+    pub(super) fn requests(&self) -> Vec<Asked> {
+        let asked = self.recorded.iter().map(|recorded| recorded.asked.clone());
+        asked.collect()
     }
 
     pub(super) fn clients(&self) -> usize {
