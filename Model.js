@@ -140,7 +140,7 @@ function boolOr(value, fallback) {
 function podFrom(raw) {
   var pod = defaultPod()
   if (!raw || typeof raw !== "object") return pod
-  // available:false means the daemon has stopped hearing from this pod, so its charging and in_ear are stale too.
+  // available:false marks a missing battery reading.
   if (raw.available !== true) return pod
   pod.level = Math.max(LEVEL_UNKNOWN, Math.min(100, intOr(raw.level, LEVEL_UNKNOWN)))
   pod.charging = raw.charging === true
