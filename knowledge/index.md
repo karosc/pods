@@ -1,7 +1,7 @@
 ---
 type: index
 title: Platform facts behind pods
-description: Machine-readable index of the measured facts this plugin depends on
+description: Machine-readable index of platform observations and facts checked against the code, including the plugin's daemon dependency
 tags: [omarchy, airpods, pods, quickshell]
 ---
 
