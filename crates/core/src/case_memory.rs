@@ -13,17 +13,23 @@ pub const VERSION: u32 = 1;
 /// A closed case holds its charge for hours, but a case on a cable climbs, so an hour bounds how stale a restored reading can be.
 pub const TTL_SECS: u64 = 3_600;
 
+/// A steady reading is dated again this often, so its age runs at most ten minutes past its last sighting and the file is written no more often.
+pub const RENEW_SECS: u64 = 600;
+
 const VERSION_KEY: &str = "version";
 const DEVICE_KEY: &str = "device";
 const LEVEL_KEY: &str = "level";
 const CHARGING_KEY: &str = "charging";
 const SEEN_KEY: &str = "seen";
 
+/// The clear nibble counts tenths, so it tells a percent only to its ten.
+const PERCENT_PER_TEN: u8 = 10;
+
 const OCTETS: usize = 6;
 const HEX_RADIX: u32 = 16;
 const MAX_LEVEL: u64 = 100;
 
-/// One case reading, the device it came from, and the Unix second it was first seen at that value.
+/// One case reading, the device it came from, and the Unix second it was last dated, at most `RENEW_SECS` before its last sighting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaseMemory {
     pub device: BdAddr,
@@ -34,30 +40,54 @@ pub struct CaseMemory {
 impl CaseMemory {
     /// Fills a blank case from a fresh memory of the same device; true when it filled.
     pub fn restore(&self, state: &mut State, device: Option<BdAddr>, now: u64) -> bool {
-        let fresh = now
-            .checked_sub(self.seen)
-            .is_some_and(|age| age <= TTL_SECS);
-        if state.batteries.case.is_some() || device != Some(self.device) || !fresh {
+        if state.batteries.case.is_some() || device != Some(self.device) || !self.fresh(now) {
             return false;
         }
         state.batteries.case = Some(self.charge);
         true
     }
+
+    /// Whether `now` is within `TTL_SECS` after `seen`; a clock behind `seen` is not.
+    #[must_use]
+    pub fn fresh(&self, now: u64) -> bool {
+        self.age(now).is_some_and(|age| age <= TTL_SECS)
+    }
+
+    fn age(&self, now: u64) -> Option<u64> {
+        now.checked_sub(self.seen)
+    }
+
+    /// Whether `shown`, the case on show for `device`, lies in another ten, as a nibble that rules this record out leaves it.
+    #[must_use]
+    pub fn ruled_out_by(&self, shown: Option<Charge>, device: Option<BdAddr>) -> bool {
+        device == Some(self.device)
+            && shown.is_some_and(|shown| !same_ten(shown.level, self.charge.level))
+    }
 }
 
-/// The memory a state's case reading makes; `None` when the kept one already holds it, so its time stays the first sighting.
+/// Whether two percents share a ten, the most the clear nibble can tell apart.
+#[must_use]
+pub const fn same_ten(one: u8, other: u8) -> bool {
+    one / PERCENT_PER_TEN == other / PERCENT_PER_TEN
+}
+
+/// The memory a reading the pods sent makes; `None` while the kept one holds the same reading and is under `RENEW_SECS` old.
 #[must_use]
 pub fn remember(
     kept: Option<&CaseMemory>,
-    case: Option<Charge>,
+    reading: Charge,
     device: Option<BdAddr>,
     now: u64,
 ) -> Option<CaseMemory> {
-    let (charge, device) = (case?, device?);
-    let same = kept.is_some_and(|kept| kept.device == device && kept.charge == charge);
-    (!same).then_some(CaseMemory {
+    let device = device?;
+    let current = kept.is_some_and(|kept| {
+        kept.device == device
+            && kept.charge == reading
+            && kept.age(now).is_some_and(|age| age < RENEW_SECS)
+    });
+    (!current).then_some(CaseMemory {
         device,
-        charge,
+        charge: reading,
         seen: now,
     })
 }

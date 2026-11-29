@@ -1,5 +1,6 @@
 //! Runs the link machine: events, SDUs, commands and the clock in; state and actions out.
 
+mod case;
 mod reader;
 
 use std::collections::{HashMap, VecDeque};
@@ -11,7 +12,7 @@ use std::task::Poll;
 use std::thread;
 use std::time::Duration;
 
-use pods_core::case_memory::{self, CaseMemory};
+use pods_core::case_memory::CaseMemory;
 use pods_core::command::{Command, Outcome};
 use pods_core::link::{
     Action, Call, DeviceAction, End, Event, Machine, Phase, STATE_POPULATED_LINE, SavedKeys,
@@ -226,6 +227,8 @@ struct Driver {
     resets: u32,
     /// The lifetime counters at the open edge of the current recorder span.
     mic_span_start: Option<MicCounts>,
+    /// The Unix second the kept case is dated and aged by.
+    unix_now: fn() -> u64,
 }
 
 /// A shutdown held until the uplink's exit is done or `by` passes, on the clock of `started`.
@@ -263,6 +266,7 @@ impl Driver {
             dictation_inhibitor: None,
             resets: 0,
             mic_span_start: None,
+            unix_now: case_file::unix_now,
         }
     }
 
@@ -517,11 +521,7 @@ impl Driver {
     fn advert(&mut self, next: &mut State, sighting: &Sighting, now: Duration) -> Option<BdAddr> {
         let active = self.machine.active_device();
         let ours = active.or(next.advert_device).or(self.policy.keyed_device());
-        let filled = self
-            .outlets
-            .case
-            .borrow()
-            .is_some_and(|kept| kept.restore(next, ours, case_file::unix_now()));
+        let filled = self.restore_case(next, ours, (self.unix_now)());
         let connect = self.policy.advert(next, sighting, active, now);
         // An advert that did not resolve to the kept device leaves the case blank, as it found it.
         if filled && active.or(next.advert_device) != ours {
@@ -531,7 +531,7 @@ impl Driver {
     }
 
     /// Publishes preferences and state only when each changes.
-    fn publish(&self, mut next: State) {
+    fn publish(&mut self, mut next: State) {
         self.keep_case(&mut next);
         let prefs = Prefs::of(&next);
         self.outlets.prefs.send_if_modified(|kept| {
@@ -542,23 +542,6 @@ impl Driver {
             changed
         });
         self.hub.publish(next);
-    }
-
-    /// A link that came up while the buds are worn reads no case, so a fresh kept reading of the same device fills it.
-    fn keep_case(&self, next: &mut State) {
-        let device = self.machine.active_device().or(next.advert_device);
-        let now = case_file::unix_now();
-        self.outlets.case.send_if_modified(|kept| {
-            if let Some(memory) = kept.as_ref() {
-                memory.restore(next, device, now);
-            }
-            let remembered = case_memory::remember(kept.as_ref(), next.batteries.case, device, now);
-            let changed = remembered.is_some();
-            if changed {
-                *kept = remembered;
-            }
-            changed
-        });
     }
 
     fn route_effects(&mut self, effects: Vec<Effect>) {

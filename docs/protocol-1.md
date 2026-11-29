@@ -103,12 +103,25 @@ parse, or finds larger than 65536 bytes, gives the defaults, `one`, `true` and
 directory or a symbolic link, which stay in place. `notifications` and
 `microphone` have no verb in the older dialect.
 
-The last case battery reading is kept in `case.json` beside the state file,
-readable only by its owner, with the AirPods it came from and the second it
-was first seen at that value. Worn AirPods do not report their case, so when
-the case would otherwise show no reading, the daemon shows the kept one if it
-came from the same AirPods within the last hour. A `case.json` the daemon
-cannot read or parse restores nothing and logs one line.
+The last case battery percent the AirPods sent is kept in `case.json` beside
+the state file. Only its owner can read it. It holds the percent, the charging
+flag, the AirPods it came from and the second it was dated. Only an exact
+percent from the AirPods writes it. A restore never dates it again. The same
+percent and charging flag are dated again by the first exact report at or
+after ten minutes. Worn AirPods do not report their case. When the case would
+otherwise show no reading, the daemon restores the kept one for the same
+AirPods. The hour is checked when the reading is restored. A record more than
+an hour old restores nothing. Once on show, a restored reading stays like any
+other reading. An advert's ten percent nibble is used only when the advert
+carries no decrypted case percent. A nibble in the same ten leaves the percent
+on show and updates only the charging flag. A nibble in another ten replaces
+the reading on show. If the displayed case is in another ten from the daemon's
+kept reading for those AirPods, the daemon forgets the kept reading and queues
+removal of `case.json`. An advert with a decrypted case percent uses that
+percent whatever the nibble says. The nibble itself is never written. A
+`case.json` the daemon cannot read or parse restores nothing and logs one
+line. A failed write is tried again after two seconds, or sooner when a newer
+reading or the stop arrives.
 
 ### `do`
 
