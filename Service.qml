@@ -37,7 +37,6 @@ Item {
   property string lastError: ""
   property string actionStatus: ""
 
-  readonly property bool busy: commandProcess.running
   readonly property string micCue: hasAirPods ? Model.micCue(mic, micDictation) : ""
   readonly property bool lowBattery: daemonReachable && Model.anyLow(isHeadset, leftPod, rightPod, headsetBattery)
   readonly property int lowestLevel: daemonReachable
@@ -59,14 +58,14 @@ Item {
   readonly property int settleHoldMs: 4000
   readonly property int actionStatusMs: 2200
 
-  // Held over incoming reads until the daemon agrees, so a write already in flight
-  // when the click landed cannot snap the control back.
-  property string _pendingField: ""
-  property var _pendingValue: null
+  // One value per control, held over incoming reads until the daemon agrees, so a write
+  // already in flight when the click landed cannot snap the control back.
+  property var _holds: null
 
-  // Single slot: a change sent while another is in flight replaces the queued one
-  // rather than being dropped, which is what arrow-key repeat produces.
-  property var _queued: null
+  // A change sent while another is in flight waits its turn, so a change to one control is
+  // never lost to another; a newer change to the same control replaces it, as key repeat needs.
+  property var _queued: []
+  property string _runningField: ""
 
   readonly property string ctlPath: {
     const value = settings ? settings.ctlPath : undefined
@@ -137,43 +136,36 @@ Item {
     mic = status.mic
     micDictation = status.micDictation
 
-    noiseMode = _settle("noiseMode", status.noiseMode)
-    adaptiveNoiseLevel = _settle("adaptiveNoiseLevel", status.adaptiveNoiseLevel)
-    oneBudANC = _settle("oneBudANC", status.oneBudANC)
-    conversationalAwareness = _settle("conversationalAwareness", status.conversationalAwareness)
-    earDetectionBehavior = _settle("earDetectionBehavior", status.earDetectionBehavior)
-  }
-
-  function _settle(field, reported) {
-    if (_pendingField !== field) return reported
-    if (reported === _pendingValue) {
-      _clearPending()
-      return reported
-    }
-    return _pendingValue
-  }
-
-  function _clearPending() {
-    _pendingField = ""
-    _pendingValue = null
-    settleTimer.stop()
+    const settled = Model.settleHolds(status, _holds)
+    _holds = settled.holds
+    if (_holds === null) settleTimer.stop()
+    noiseMode = settled.status.noiseMode
+    adaptiveNoiseLevel = settled.status.adaptiveNoiseLevel
+    oneBudANC = settled.status.oneBudANC
+    conversationalAwareness = settled.status.conversationalAwareness
+    earDetectionBehavior = settled.status.earDetectionBehavior
   }
 
   function _send(change, field, optimistic) {
     if (change === null) return
+    const entry = { change: change, field: field, value: optimistic }
     if (commandProcess.running) {
-      _queued = { change: change, field: field, optimistic: optimistic }
-      _pendingField = field
-      _pendingValue = optimistic
+      _holds = Model.holdChange(_holds, field, optimistic)
       root[field] = optimistic
+      _queued = Model.queueChange(_queued, entry)
       settleTimer.restart()
       return
     }
-    _pendingField = field
-    _pendingValue = optimistic
-    root[field] = optimistic
+    _run(entry)
+  }
+
+  // A read or the settle timer can let go of a waiting change's hold, so each command holds again as it goes out.
+  function _run(entry) {
+    _holds = Model.holdChange(_holds, entry.field, entry.value)
+    root[entry.field] = entry.value
+    _runningField = entry.field
     settleTimer.restart()
-    commandProcess.command = Model.commandFor(daemonCurrent, ctlPath, change)
+    commandProcess.command = Model.commandFor(daemonCurrent, ctlPath, entry.change)
     commandProcess.running = true
   }
 
@@ -224,7 +216,7 @@ Item {
     id: settleTimer
     interval: root.settleHoldMs
     repeat: false
-    onTriggered: { root._clearPending(); root.refresh() }
+    onTriggered: { root._holds = null; root.refresh() }
   }
 
   Timer {
@@ -297,19 +289,18 @@ Item {
     stderr: StdioCollector { id: commandErr; waitForEnd: true }
     onExited: function (exitCode) {
       if (exitCode !== 0) {
-        // Clearing the hold also stops the timer that would have re-read, so do it here.
-        root._clearPending()
+        // Only the refused control lets go; the re-read here shows the daemon's value for it.
+        root._holds = Model.releaseHold(root._holds, root._runningField, root._queued)
         root.refresh()
-        root._queued = null
         // The program that ran picks the fallback because daemonCurrent can change during the read.
         root.actionStatus = Model.commandFailureText(
           exitCode, commandProcess.command[0] === Model.SET_PROGRAM, commandErr.text)
         actionStatusTimer.restart()
       }
-      if (root._queued) {
-        const next = root._queued
-        root._queued = null
-        root._send(next.change, next.field, next.optimistic)
+      if (root._queued.length > 0) {
+        const next = root._queued[0]
+        root._queued = root._queued.slice(1)
+        root._run(next)
       }
     }
   }

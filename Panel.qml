@@ -87,7 +87,8 @@ Panel {
     right: pods.rightPod,
     headset: pods.headsetBattery,
     hasNoiseControl: modes.length > 0,
-    noiseMode: pods.noiseMode
+    noiseMode: pods.noiseMode,
+    actionStatus: pods.actionStatus
   })
   readonly property string fontFamily: Style.font.family
   readonly property real dimOpacity: 0.6
@@ -244,6 +245,17 @@ Panel {
   Service {
     id: pods
     settings: root.settings
+  }
+
+  Connections {
+    target: pods
+    // The stock button copies its tooltip on entry and hides it on a press, so a refusal that
+    // lands while the pointer still rests on the mark is handed to the shared tooltip here.
+    function onActionStatusChanged() {
+      Qt.callLater(function () {
+        if (root.bar && button.tooltipHovered) root.bar.showTooltip(button, root.barTooltip)
+      })
+    }
   }
 
   Commons.ShellIpc {
@@ -491,7 +503,6 @@ Panel {
             hasCursor: root.rowHasCursor(rowName)
             onPointed: function (row, mouse) { root.pointAt(row, mouse) }
             onCursorEntered: function (row) { root.scrollRowIntoView(row) }
-            busy: pods.busy
             visible: root.caVisible
             width: parent.width
             rowName: "ca"
@@ -506,7 +517,6 @@ Panel {
             hasCursor: root.rowHasCursor(rowName)
             onPointed: function (row, mouse) { root.pointAt(row, mouse) }
             onCursorEntered: function (row) { root.scrollRowIntoView(row) }
-            busy: pods.busy
             visible: root.oneBudVisible
             width: parent.width
             rowName: "onebud"
