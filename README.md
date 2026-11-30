@@ -276,8 +276,14 @@ toolchain, or `./setup --binary /path/to/pods` to use a matching build.
 <summary><b>Uninstall</b></summary>
 
 Run `./uninstall.sh` from a bundle or `./setup --uninstall` from the checkout.
-Pairing keys and state are kept by default. Add `--purge` to delete the state
-directory when it resolves inside your home.
+Pairing keys, state and settings are kept by default. Add `--purge` to delete
+the state directory and the settings folder, `~/.config/pods` by default. The
+settings folder is kept when it is a link or outside your home. A state
+directory that is a link, a file or outside your home stops the whole purge
+before anything is removed. A pacman-installed `pods` package that owns
+`/usr/bin/pods` stops the purge too. So does a linked user unit that another
+tool manages, and a running `podsd.service` whose unit the installer did not
+write.
 
 </details>
 

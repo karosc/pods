@@ -17,8 +17,29 @@ esac
 
 setup_paths
 state="$state_home/pods"
-# Sample input: /home/user/.local/state/pods, returned by pods state-dir.
 if ((purge)); then
+    # Sample input: /usr/bin/pods is owned by pods 1.0.0-1
+    if LC_ALL=C pacman -Q pods >/dev/null 2>&1 &&
+        [[ $(LC_ALL=C pacman -Qo /usr/bin/pods 2>/dev/null) == '/usr/bin/pods is owned by pods '* ]]; then
+        fail 'the pods package owns Pods on this machine. Remove it with omarchy pkg drop pods before purging its data'
+    fi
+    # A linked unit means another tool runs the daemon on this data, so the data stays.
+    for path in "$unit" "${shadow_units[@]}"; do
+        if [[ -L $path ]]; then
+            fail "refusing to purge Pods data while another tool manages podsd.service at $path"
+        fi
+    done
+    # A daemon that runs from a unit the installers did not write keeps using this data.
+    if [[ ${PODS_SKIP_SERVICE:-0} != 1 ]] && systemctl --user is-active --quiet podsd.service; then
+        # Sample input: /run/user/1000/systemd/user/podsd.service
+        running=$(systemctl --user show -p FragmentPath --value podsd.service) || running=
+        ours=0
+        for path in "$unit" "${shadow_units[@]}"; do
+            if [[ -f $path && ! -L $running && $path -ef $running ]]; then ours=1; fi
+        done
+        ((ours)) || fail "refusing to purge Pods data while podsd.service runs from ${running:-an unknown unit}, which another tool manages"
+    fi
+    # Sample input: /home/user/.local/state/pods, returned by pods state-dir.
     if link_is "$bin_dir/pods" "$pods_link" && [[ -x $pods_link ]]; then
         state=$(timeout --kill-after=2s 2s "$bin_dir/pods" state-dir) || fail 'pods state-dir failed'
     fi
@@ -29,15 +50,34 @@ if ((purge)); then
         state_parent=$(realpath -m -- "$(dirname -- "$state")")
         [[ $state_parent == "$home_real" || $state_parent == "$home_real"/?* ]] ||
             fail "refusing to remove state link outside HOME: $state"
+        fail "refusing to purge through a state link: $state"
     fi
+    [[ ! -e $state || -d $state ]] || fail "refusing to purge a state path that is not a directory: $state"
 fi
 
+# The installers write plain unit files, so a linked unit (Home Manager makes one) belongs to another tool.
 installed_units=()
 for path in "$unit" "${shadow_units[@]}"; do
-    if exists "$path"; then installed_units+=("$path"); fi
+    if [[ -L $path ]]; then
+        printf 'pods: leaving linked unit %s alone, as another tool manages it\n' "$path" >&2
+    elif [[ -f $path ]]; then
+        installed_units+=("$path")
+    fi
 done
+stopped=0
 if ((${#installed_units[@]})); then
-    units disable --now podsd.service
+    if [[ ${PODS_SKIP_SERVICE:-0} != 1 ]]; then
+        # Sample input: /home/user/.config/systemd/user/podsd.service
+        fragment=$(systemctl --user show -p FragmentPath --value podsd.service)
+        # Only a unit of ours that systemd actually uses is stopped, so a unit the user made above it keeps running.
+        for path in "${installed_units[@]}"; do
+            if [[ ! -L $fragment && $path -ef $fragment ]]; then
+                if systemctl --user is-active --quiet podsd.service; then stopped=1; fi
+                systemctl --user disable --now podsd.service
+                break
+            fi
+        done
+    fi
     rm -f -- "${installed_units[@]}"
     units daemon-reload
 fi
@@ -86,10 +126,17 @@ if ((removed_icons)); then refresh_icon_cache; fi
 
 [[ $app == "$data_home"/pods/app && $data_home == /?* ]] || fail "invalid app directory: $app"
 rm -rf -- "$app"
-rm -f -- "$runtime_real/pods.sock"
+if ((stopped)); then rm -f -- "$runtime_real/pods.sock"; fi
 if ((purge)); then
-    rm -rf -- "$resolved"
-    if [[ -L $state ]]; then rm -- "$state"; fi
+    if [[ -d $resolved && ! -L $resolved ]]; then rm -rf -- "$resolved"; fi
+    settings="$config_home/pods"
+    # The settings folder takes the state folder's guard: a real folder inside HOME, never a link.
+    if [[ -d $settings && ! -L $settings && $settings == "$home_real"/?* ]]; then
+        rm -rf -- "$settings"
+    elif exists "$settings"; then
+        printf 'pods: kept settings in %s, as it is a link or outside HOME\n' "$settings" >&2
+    fi
+    rmdir -- "$data_home/pods" 2>/dev/null || true
     printf 'Removed Pods and purged %s\n' "$resolved"
 else
     printf 'Removed Pods. Kept state and pairing keys in %s\n' "$state"
