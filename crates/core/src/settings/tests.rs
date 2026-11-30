@@ -212,6 +212,17 @@ fn actions_are_connect_disconnect_and_forget_only() {
     ] {
         assert_eq!(action(name), Err(CommandError::BadRequest), "{name:?}");
     }
+    for &(verb, _) in &VERBS {
+        let name = match verb {
+            Verb::Whole(word) => word.to_owned(),
+            Verb::Family(family, word) => format!("{family}:{word}"),
+        };
+        assert_eq!(
+            action(&name).is_ok(),
+            ACTIONS.contains(&name.as_str()),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -233,13 +244,55 @@ fn the_protocol_document_names_every_key_value_and_action() {
             );
         }
     }
-    let actions = PROTOCOL_DOCUMENT
-        .lines()
-        .find(|line| line.starts_with("Asks for one action"))
+    // Sample input: "### `do`" on a line of its own; the section runs to the next line that starts with "#".
+    let (_, do_section) = PROTOCOL_DOCUMENT
+        .split_once("\n### `do`\n")
+        .expect("docs/protocol-1.md has no do section");
+    let do_lines = do_section.lines().take_while(|line| !line.starts_with('#'));
+    // Sample input: Asks for one action, named by `action`: `connect`, `disconnect` or `forget`.
+    let names = do_lines
+        .clone()
+        .find_map(|line| line.strip_prefix("Asks for one action, named by `action`: "))
+        .and_then(|line| line.strip_suffix('.'))
         .expect("docs/protocol-1.md has no line naming the actions");
-    for name in ["connect", "disconnect", "forget"] {
+    let listed: Vec<_> = names
+        .split(", ")
+        .flat_map(|part| part.split(" or "))
+        .map(|name| {
+            name.strip_prefix('`')
+                .and_then(|name| name.strip_suffix('`'))
+                .expect("the action name must be inline code")
+        })
+        .collect();
+    assert_eq!(listed.as_slice(), ACTIONS.as_slice());
+    // Sample input: - `connect` replies `confirmed` when the link is already up. When BlueZ holds
+    let described: Vec<_> = do_lines
+        .filter_map(|line| line.trim_start().split_once(char::is_whitespace))
+        .filter(|(marker, _)| matches!(*marker, "-" | "+" | "*"))
+        .map(|(_, bullet)| {
+            bullet
+                .trim_start()
+                .strip_prefix('`')
+                .and_then(|bullet| bullet.split_once('`'))
+                .unwrap_or_else(|| {
+                    panic!("docs/protocol-1.md action bullet has no inline code name: {bullet}")
+                })
+                .0
+        })
+        .collect();
+    assert_eq!(described.as_slice(), ACTIONS.as_slice());
+
+    // Sample input: "  `Actions: connect, disconnect, forget`.", a bullet's continuation line under Command line.
+    let examples: Vec<_> = PROTOCOL_DOCUMENT
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("`Actions: "))
+        .collect();
+    let expected = format!("`Actions: {}`.", ACTIONS.join(", "));
+    assert_eq!(examples.as_slice(), &[expected.as_str()]);
+
+    for name in ACTIONS {
         assert!(action(name).is_ok(), "{name}");
-        assert!(actions.contains(&format!("`{name}`")), "{name}: {actions}");
     }
 }
 

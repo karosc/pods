@@ -432,6 +432,20 @@ mod tests {
     }
 
     #[test]
+    fn the_do_help_lists_exactly_the_supported_actions() {
+        let summary = super::Command::Do.help().summary;
+        // Sample input: `Ask for one action: connect, disconnect or forget`.
+        let names = summary
+            .strip_prefix("Ask for one action: ")
+            .expect("the do help has no action list");
+        let listed: Vec<_> = names
+            .split(", ")
+            .flat_map(|part| part.split(" or "))
+            .collect();
+        assert_eq!(listed.as_slice(), pods_core::settings::ACTIONS.as_slice());
+    }
+
+    #[test]
     fn legacy_name_takes_the_verb_with_no_subcommand() {
         let parsed = parse(OsStr::new("/usr/bin/pods-ctl"), &args(&["noise:anc"]));
         assert_eq!(parsed.unwrap(), client("noise:anc"));

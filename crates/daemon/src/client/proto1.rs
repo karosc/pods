@@ -103,6 +103,15 @@ pub(crate) fn act(action: &str, socket: &Path, err: &mut dyn Write) -> ExitCode 
     let request = request("do", &[("action", action)]);
     match open(socket, &request).and_then(|(_, reply)| result_reply(&reply)) {
         Ok(()) => ExitCode::SUCCESS,
+        // The request is well formed, so `bad_request` here means an action the daemon does not list.
+        Err(Failure::Refused {
+            error: Some(CommandError::BadRequest),
+            message,
+        }) => {
+            let actions = settings::ACTIONS.join(", ");
+            emit(err, format!("{message}\nActions: {actions}\n").as_bytes());
+            ExitCode::FAILURE
+        }
         Err(failure) => report(failure, "do", socket, err),
     }
 }
