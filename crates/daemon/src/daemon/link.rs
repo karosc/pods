@@ -1,5 +1,6 @@
 //! Runs the link machine: events, SDUs, commands and the clock in; state and actions out.
 
+mod audio_ask;
 mod case;
 mod reader;
 mod reports;
@@ -104,6 +105,8 @@ pub(super) enum Request {
         device: BdAddr,
         call: Call,
         when_worn: bool,
+        /// Made only while BlueZ still reports the device connected.
+        for_audio: bool,
     },
 }
 
@@ -489,11 +492,15 @@ impl Driver {
         {
             self.policy.manual_disconnect();
         }
+        let audio_ask = self.audio_ask(&mut next);
         self.policy.show_mic(&mut next);
         self.fold(&last, &mut next, event == Event::Tick);
         self.publish(next);
         for action in actions {
             self.execute(action);
+        }
+        if let Some((device, call)) = audio_ask {
+            self.call(device, call, false, true);
         }
         self.route_effects(effects);
     }
@@ -522,27 +529,18 @@ impl Driver {
         if next != last {
             effects.extend(self.policy.step(&next, Fact::Changed, now));
         }
+        let audio_ask = self.audio_ask(&mut next);
         self.policy.show_mic(&mut next);
         self.fold(&last, &mut next, false);
         self.publish(next);
         if let Some((device, call)) = worn_call {
             self.policy.connect_attempted(now);
-            self.call(device, call, true);
+            self.call(device, call, true, false);
+        }
+        if let Some((device, call)) = audio_ask {
+            self.call(device, call, false, true);
         }
         self.route_effects(effects);
-    }
-
-    /// Reads an advert over the kept case, so the blank case after a restart does not take the coarse nibble instead.
-    fn advert(&mut self, next: &mut State, sighting: &Sighting, now: Duration) -> Option<BdAddr> {
-        let active = self.machine.active_device();
-        let ours = active.or(next.advert_device).or(self.policy.keyed_device());
-        let filled = self.restore_case(next, ours, (self.unix_now)());
-        let connect = self.policy.advert(next, sighting, active, now);
-        // An advert that did not resolve to the kept device leaves the case blank, as it found it.
-        if filled && active.or(next.advert_device) != ours {
-            next.batteries.case = None;
-        }
-        connect
     }
 
     /// Publishes preferences and state only when each changes.
@@ -622,7 +620,7 @@ impl Driver {
                 // Dropped when the queue is full: nothing waits on a sweep's answer.
                 self.requests.try_send(Request::Sweep).ok();
             }
-            Action::Call { device, call } => self.call(device, call, false),
+            Action::Call { device, call } => self.call(device, call, false, false),
             Action::Resolve { ticket, outcome } => {
                 if let Some(reply) = self.replies.remove(&ticket) {
                     // A client that left no longer waits for its answer.
@@ -634,13 +632,14 @@ impl Driver {
         }
     }
 
-    fn call(&mut self, device: BdAddr, call: Call, when_worn: bool) {
+    fn call(&mut self, device: BdAddr, call: Call, when_worn: bool, for_audio: bool) {
         if self
             .requests
             .try_send(Request::Call {
                 device,
                 call,
                 when_worn,
+                for_audio,
             })
             .is_err()
         {
