@@ -74,10 +74,36 @@ impl Follower<'_> {
                 });
                 let recording = self.requests.watched(listed).await?;
                 self.restore(connection, sink, stale).await?;
-                recording
+                if recording.microphone == Recorders::default()
+                    && self.recording.microphone != Recorders::default()
+                {
+                    // An empty list can be older than a recorder listed since, so it is read again.
+                    let listed =
+                        connection.call(&Command::GetSourceOutputInfoList, stale, |body| {
+                            capture.sources.recorders(body)
+                        });
+                    self.requests.watched(listed).await?
+                } else {
+                    recording
+                }
             } else {
                 Recording::default()
             };
+            if recording.microphone == Recorders::default()
+                && self.recording.microphone != Recorders::default()
+            {
+                // A source change can invalidate the indices that made this list look empty.
+                if stale.contains(SubscriptionMask::SOURCE)
+                    || self.state.borrow().mic_source() != capture.name
+                {
+                    *stale |= SubscriptionMask::SOURCE;
+                    return Ok(());
+                }
+                // A recorder change seen during these reads can be newer than this empty list.
+                if stale.contains(SubscriptionMask::SOURCE_OUTPUT) {
+                    return Ok(());
+                }
+            }
             if recording.active != self.recording.active {
                 self.tell(AudioFact::Recording(recording.active)).await;
             }
