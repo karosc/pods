@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>AirPods on Linux, tuned for dictation by Superwhisper.</b></p>
+<p align="center"><b>AirPods on Linux, made by Superwhisper.</b></p>
 
 <p align="center">
   <a href="#install">Install</a> &nbsp;·&nbsp;
@@ -26,8 +26,8 @@
 
 Your AirPods do a lot on a Mac. Pods makes them do it on Linux: battery for
 each bud and the case, Noise Cancellation, Transparency and Adaptive,
-Conversation Awareness, ear detection, and a microphone that never asks for
-the headset profile, so recording does not pull your music off A2DP.
+Conversation Awareness, ear detection, and the microphone activates instantly
+and keeps your music playback high quality.
 
 ```sh
 curl -fsSL https://github.com/superultrainc/pods/releases/latest/download/install.sh | sh
