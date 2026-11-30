@@ -86,11 +86,11 @@ own IPC verbs instead.
 
 # The mark
 
-The bar icon embeds the product outlines in QML as `PathSvg` paths. It uses the
-Qt Quick curve renderer and samples at two texels per device pixel to preserve
-thin details at bar size; three stepped the edges at scale 1 and one was soft.
-An explicit `layer.textureSize` is not scaled by the display, so the mark
-multiplies it by the window's device pixel ratio itself. The selected
-listening mode is marked with `nf-md-check` U+F012C, which was measured
-rendering correctly, unlike the earbuds codepoints. See
+The bar icon embeds the product outlines in QML and rasterizes an inline SVG at
+the window's physical device-pixel size (`Window.window.devicePixelRatio`),
+snapped to the device pixel grid. Below 28 physical pixels, the buds and Pro
+variants omit their sub-pixel speaker-mesh cutouts so bar marks stay clean while
+the panel hero keeps the full outlines. The selected listening mode is marked
+with `nf-md-check` U+F012C, which was measured rendering correctly, unlike the
+earbuds codepoints. See
 [nerd-font-glyph-coverage](nerd-font-glyph-coverage.md).
