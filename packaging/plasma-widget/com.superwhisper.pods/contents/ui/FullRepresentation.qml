@@ -23,7 +23,7 @@ Item {
     readonly property var earOptions: Model.earChoices(status.isHeadset)
     // The system tray already draws an applet header with the icon; avoid doubling it there.
     readonly property bool inTray: (Plasmoid.containmentDisplayHints & PlasmaCore.Types.ContainmentDrawsPlasmoidHeading) !== 0
-    // Waits this long after the slider stops so a drag sends one change, not twenty.
+    // Debounces key and wheel steps and waits briefly after release so one level goes out.
     readonly property int sliderDelayMs: 180
 
     Layout.minimumWidth: Kirigami.Units.gridUnit * 19
@@ -191,15 +191,36 @@ Item {
                         from: 0
                         to: PodsModel.ADAPTIVE_MAX
                         // No stepSize: Breeze would draw twenty tick marks; the model snaps instead.
-                        value: full.status.adaptiveNoiseLevel
                         Accessible.name: Model.LABEL_ADAPTIVE_NOISE
-                        onMoved: sliderTimer.restart()
-                        onPressedChanged: if (!pressed) sliderTimer.restart()
+                        // Set on press or step until the timer sends; avoids release handler order and restart() running dips.
+                        property bool unsent: false
+                        onMoved: if (!pressed) {
+                            unsent = true
+                            sliderTimer.restart()
+                        }
+                        onPressedChanged: {
+                            unsent = true
+                            if (pressed) sliderTimer.stop()
+                            else sliderTimer.restart()
+                        }
+                        // A key held while focus leaves sends its release elsewhere, so pressed would stay true; release so unsent cannot stick.
+                        onActiveFocusChanged: if (!activeFocus && pressed) pressed = false
+
+                        // RestoreNone keeps the user's level while unsent pauses the binding.
+                        Binding on value {
+                            value: full.status.adaptiveNoiseLevel
+                            when: !adaptiveSlider.unsent
+                            restoreMode: Binding.RestoreNone
+                        }
 
                         Timer {
                             id: sliderTimer
                             interval: full.sliderDelayMs
-                            onTriggered: full.applet.setAdaptive(adaptiveSlider.value)
+                            onTriggered: {
+                                full.applet.setAdaptive(adaptiveSlider.value)
+                                // Cleared after the send, so the binding takes the level the send put in status.
+                                adaptiveSlider.unsent = false
+                            }
                         }
                     }
                 }
