@@ -275,6 +275,60 @@ fn power_at(samples: &[i16], hz: f64) -> f64 {
     last * last + before * before - coefficient * last * before
 }
 
+/// How far apart two recordings of one node may place a mark: two 2.5 ms analysis windows fit, one lost 20 ms graph cycle does not.
+const SAME_PLACE: Duration = Duration::from_millis(10);
+
+/// The rig miss when two recorders of the daemon's node heard its marks apart, which only a cycle one of them lost can do.
+pub(crate) fn recorders_disagree(capture: &[i16], witness: &[i16]) -> Option<String> {
+    let [capture_on, witness_on] = [capture, witness].map(from_first_mark);
+    // The capture stops before the witness, so both are read over the span both recorded and its stop cuts both alike.
+    let span = capture_on.len().min(witness_on.len());
+    let within = |samples: &[i16]| joined_marks(samples.get(..span).unwrap_or_default());
+    let [mut heard, mut witnessed] = [capture_on, witness_on].map(within);
+    let at_cut = |marks: &[Range<usize>]| {
+        marks
+            .last()
+            .is_some_and(|mark| span.saturating_sub(mark.start) <= frames(SAME_PLACE))
+    };
+    // A word that starts at the cut can fill a whole analysis window on one file's grid only, so that file may hold one mark more.
+    if heard.len() == witnessed.len().saturating_add(1) && at_cut(&heard) {
+        heard.pop();
+    }
+    if witnessed.len() == heard.len().saturating_add(1) && at_cut(&witnessed) {
+        witnessed.pop();
+    }
+    let apart = |(ours, theirs): (&Range<usize>, &Range<usize>)| {
+        ours.start.abs_diff(theirs.start) > frames(SAME_PLACE)
+            || ours.end.abs_diff(theirs.end) > frames(SAME_PLACE)
+    };
+    if heard.len() == witnessed.len() && !heard.iter().zip(&witnessed).any(apart) {
+        return None;
+    }
+    Some(format!(
+        "the rig missed its timing, so this run cannot judge the daemon: after the first mark the capture heard marks at {heard:?} and the witness at {witnessed:?}"
+    ))
+}
+
+/// The samples from the start of the first mark, where two recorders that began apart agree.
+fn from_first_mark(samples: &[i16]) -> &[i16] {
+    let first = dictation_marks(samples)
+        .first()
+        .map_or(0, |mark| mark.start);
+    samples.get(first..).unwrap_or_default()
+}
+
+/// The marks of `samples` with gaps of `SAME_PLACE` or less closed, since a gap inside a word falls on each file's own analysis grid.
+fn joined_marks(samples: &[i16]) -> Vec<Range<usize>> {
+    let mut joined: Vec<Range<usize>> = Vec::new();
+    for Range { start, end } in dictation_marks(samples) {
+        match joined.last_mut() {
+            Some(last) if start.saturating_sub(last.end) <= frames(SAME_PLACE) => last.end = end,
+            _ => joined.push(start..end),
+        }
+    }
+    joined
+}
+
 /// The span `samples` of a range hold at the recorder's rate.
 pub(crate) fn span_of(samples: usize) -> Duration {
     span_at(u64::try_from(samples).unwrap(), RECORDER_RATE)

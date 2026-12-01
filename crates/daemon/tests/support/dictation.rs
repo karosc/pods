@@ -69,6 +69,15 @@ impl Fixture {
         record(&self.rig, &self.server, "dictation.wav")
     }
 
+    /// A second recorder of the daemon's node: the daemon gives both the same buffers, so only a cycle one of them lost sets them apart.
+    pub(crate) fn witness(&self) -> Recorder<'_> {
+        let source = node_name();
+        let file = self.rig.session().dir.path().join("witness.wav");
+        let witness = Recorder::witness(&self.server, &source, &file);
+        self.server.link(&source, witness.node());
+        witness
+    }
+
     pub(crate) fn call(&self) -> Recorder<'_> {
         let source = node_name();
         let file = self.rig.session().dir.path().join("call.wav");
@@ -82,10 +91,14 @@ impl Fixture {
         wait_for("the requested DoAP START", || {
             assert!(
                 starts(&self.device).is_empty(),
-                "the daemon sent 0x58 START before DoAP"
+                "the daemon sent 0x58 START before the pods took a DoAP START ({} heard)",
+                doap.starts()
             );
-            (doap.starts() == count).then_some(())
+            // A START the pods refuse is followed by another try, so the wait ends on one they took.
+            (doap.starts() >= count && (doap.streaming() || doap.start_held())).then_some(())
         });
+        // The wait also ends on a count over the asked one, so a START too many fails here.
+        assert_eq!(doap.starts(), count, "DoAP STARTs heard");
     }
 
     pub(crate) fn streaming(&self, count: u32) {
