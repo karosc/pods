@@ -27,10 +27,12 @@ impl Reader {
                 .saturating_sub(frames)
                 .saturating_sub(self.next)
                 .saturating_sub(anchor_advance);
+            // A read late by more than half its own length is a missed cycle at any quantum, capped at the realignment bound.
+            let stall = bound.min(frames / 2);
             // A separate stall gets a fresh budget, but an anchor advance cannot renew one.
-            if elapsed.saturating_sub(frames) > bound {
+            if elapsed.saturating_sub(frames) > stall {
+                // The floor stays, so a stall cannot end an anchor correction above its lower one.
                 self.catch_up_left = budget;
-                self.catch_up_floor = REALIGN_MS;
             } else if self.ring.path() == Path::Dictation
                 && self.opening.is_none()
                 && self.catch_up_left == 0
