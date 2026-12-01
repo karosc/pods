@@ -156,11 +156,16 @@ fn listed(listed: bool) -> Fact {
     Fact::Audio(AudioFact::Card(listed))
 }
 
+/// The server the driver passes with `fact` when it was up before.
+fn folded(fact: &Fact) -> AudioServer {
+    server_after(AudioServer::Up, fact)
+}
+
 /// A link up and its card read missing at `MISSING_AT`.
 fn missing() -> Card {
     let mut card = Card::default();
-    card.step(&up(), Duration::ZERO);
-    card.step(&listed(false), MISSING_AT);
+    card.step(&up(), AudioServer::Up, Duration::ZERO);
+    card.step(&listed(false), AudioServer::Up, MISSING_AT);
     card
 }
 
@@ -170,10 +175,11 @@ fn a_card_missing_for_the_whole_grace_is_overdue_and_waits_on_no_clock() {
     assert_eq!(card.deadline(), Some(GRACE_END));
     card.step(
         &Fact::Tick,
+        AudioServer::Up,
         GRACE_END.saturating_sub(Duration::from_millis(1)),
     );
     assert_eq!(card, Card::Missing { since: MISSING_AT });
-    card.step(&Fact::Tick, GRACE_END);
+    card.step(&Fact::Tick, AudioServer::Up, GRACE_END);
     assert_eq!(card, Card::Overdue);
     assert_eq!(card.deadline(), None);
 }
@@ -188,12 +194,12 @@ fn a_card_listed_or_unread_waits_on_no_clock_and_is_never_overdue() {
     ];
     for facts in cases {
         let mut card = Card::default();
-        card.step(&up(), Duration::ZERO);
+        card.step(&up(), AudioServer::Up, Duration::ZERO);
         for fact in facts {
-            card.step(fact, MISSING_AT);
+            card.step(fact, folded(fact), MISSING_AT);
         }
         assert_eq!(card.deadline(), None, "{facts:?}");
-        card.step(&Fact::Tick, late);
+        card.step(&Fact::Tick, AudioServer::Up, late);
         assert_ne!(card, Card::Overdue, "{facts:?}");
     }
 }
@@ -203,14 +209,14 @@ fn the_grace_starts_again_after_any_break_in_the_absence() {
     let again = MISSING_AT.saturating_add(GRACE / 2);
     for gap in [listed(true), Fact::Audio(AudioFact::Down)] {
         let mut card = missing();
-        card.step(&gap, again);
-        card.step(&listed(false), again);
+        card.step(&gap, folded(&gap), again);
+        card.step(&listed(false), AudioServer::Up, again);
         assert_eq!(
             card.deadline(),
             Some(again.saturating_add(GRACE)),
             "{gap:?}"
         );
-        card.step(&Fact::Tick, GRACE_END);
+        card.step(&Fact::Tick, AudioServer::Up, GRACE_END);
         assert_eq!(card, Card::Missing { since: again }, "{gap:?}");
     }
 }
@@ -218,7 +224,11 @@ fn the_grace_starts_again_after_any_break_in_the_absence() {
 #[test]
 fn a_second_missing_reading_keeps_the_grace_where_it_started() {
     let mut card = missing();
-    card.step(&listed(false), MISSING_AT.saturating_add(GRACE / 2));
+    card.step(
+        &listed(false),
+        AudioServer::Up,
+        MISSING_AT.saturating_add(GRACE / 2),
+    );
     assert_eq!(card.deadline(), Some(GRACE_END));
 }
 
@@ -226,8 +236,8 @@ fn a_second_missing_reading_keeps_the_grace_where_it_started() {
 fn an_overdue_card_listed_or_unread_again_is_no_longer_overdue() {
     for back in [listed(true), Fact::Audio(AudioFact::Down)] {
         let mut card = missing();
-        card.step(&Fact::Tick, GRACE_END);
-        card.step(&back, GRACE_END);
+        card.step(&Fact::Tick, AudioServer::Up, GRACE_END);
+        card.step(&back, folded(&back), GRACE_END);
         assert_ne!(card, Card::Overdue, "{back:?}");
     }
 }
@@ -243,10 +253,10 @@ fn an_ask_holds_for_the_link_session_and_the_next_link_up_starts_over() {
         Fact::Tick,
     ];
     for fact in &readings {
-        card.step(fact, GRACE_END.saturating_add(GRACE));
+        card.step(fact, folded(fact), GRACE_END.saturating_add(GRACE));
         assert_eq!(card, Card::Asked, "{fact:?}");
     }
-    card.step(&up(), GRACE_END);
+    card.step(&up(), AudioServer::Up, GRACE_END);
     assert_eq!(card, Card::Unknown);
 }
 
@@ -255,6 +265,7 @@ fn the_policy_asks_only_for_an_overdue_card_with_the_link_up_and_a_bud_worn() {
     let worn = State {
         connected: true,
         ear: EarReport::from_in_ear(true, false),
+        audio_server: AudioServer::Up,
         ..State::default()
     };
     let out = State {
@@ -282,6 +293,7 @@ fn the_policy_asks_nothing_while_a_manual_disconnect_holds() {
     let worn = State {
         connected: true,
         ear: EarReport::from_in_ear(true, false),
+        audio_server: AudioServer::Up,
         ..State::default()
     };
     let mut policy = Policy::default();
@@ -297,4 +309,42 @@ fn the_policy_asks_nothing_while_a_manual_disconnect_holds() {
         policy.audio_ask_due(&worn),
         "the next link up ends the hold"
     );
+}
+
+#[test]
+fn a_card_read_before_the_server_answers_starts_no_grace() {
+    let state = State {
+        connected: true,
+        ear: EarReport::from_in_ear(true, false),
+        audio_server: AudioServer::Down,
+        ..State::default()
+    };
+    let mut policy = Policy::default();
+    drop(policy.step(&state, up(), Duration::ZERO));
+    drop(policy.step(&state, listed(false), MISSING_AT));
+    drop(policy.step(&state, Fact::Tick, GRACE_END));
+    assert_eq!(policy.card, Card::Unknown);
+    assert!(!policy.audio_ask_due(&state));
+}
+
+#[test]
+fn the_link_lost_ends_the_grace() {
+    let linked = State {
+        connected: true,
+        ear: EarReport::from_in_ear(true, false),
+        audio_server: AudioServer::Up,
+        ..State::default()
+    };
+    let unlinked = State {
+        connected: false,
+        audio_server: AudioServer::Idle,
+        ..linked.clone()
+    };
+    let mut policy = Policy::default();
+    drop(policy.step(&linked, up(), Duration::ZERO));
+    drop(policy.step(&linked, listed(false), MISSING_AT));
+    assert_eq!(policy.card.deadline(), Some(GRACE_END));
+    drop(policy.step(&unlinked, lost(), MISSING_AT));
+    assert_eq!(policy.card, Card::Unknown);
+    assert_eq!(policy.card.deadline(), None);
 }

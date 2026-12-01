@@ -165,11 +165,12 @@ pub(super) enum Card {
 }
 
 impl Card {
-    pub(super) fn step(&mut self, fact: &Fact, now: Duration) {
+    pub(super) fn step(&mut self, fact: &Fact, server: AudioServer, now: Duration) {
         *self = match (*self, fact) {
             (_, Fact::Link(Signal::Up { .. })) => Self::Unknown,
             (Self::Asked, _) => Self::Asked,
-            (_, Fact::Audio(AudioFact::Down)) => Self::Unknown,
+            // A lost link folds to Idle, a new link and a server loss to Down, so only an Up server can hold a card reading.
+            _ if server != AudioServer::Up => Self::Unknown,
             (_, Fact::Audio(AudioFact::Card(true))) => Self::Listed,
             (Self::Unknown | Self::Listed, Fact::Audio(AudioFact::Card(false))) => {
                 Self::Missing { since: now }
