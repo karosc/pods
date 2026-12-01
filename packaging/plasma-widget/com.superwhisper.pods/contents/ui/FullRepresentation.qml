@@ -222,6 +222,23 @@ Item {
                                 adaptiveSlider.unsent = false
                             }
                         }
+
+                        // Steps 5% per wheel notch without setting stepSize, which would draw twenty ticks.
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.NoButton
+                            property int wheelDelta: 0
+                            onWheel: (wheel) => {
+                                if (adaptiveSlider.pressed) return
+                                const move = PodsModel.wheelSteps(wheelDelta, wheel.angleDelta.x, wheel.angleDelta.y, wheel.inverted)
+                                wheelDelta = move.remainder
+                                if (move.steps === 0) return
+                                const next = PodsModel.stepAdaptive(adaptiveSlider.value, move.steps)
+                                if (next === adaptiveSlider.value) return
+                                adaptiveSlider.value = next
+                                adaptiveSlider.moved()
+                            }
+                        }
                     }
                 }
             }
