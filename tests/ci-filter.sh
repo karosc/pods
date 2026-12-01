@@ -27,7 +27,7 @@ step_indent='        '
 run_line='        run: |'
 script_indent='          '
 missing_commit=0000000000000000000000000000000000000001
-output_names=(rust pw_ffi pw_sanitize plugin packaging licenses slow)
+output_names=(rust pw_ffi pw_sanitize plugin packaging licenses slow home_manager)
 
 fail() {
     printf 'ci-filter test: %s\n' "$*" >&2
@@ -142,6 +142,15 @@ for path in packaging/omarchy/pods/PKGBUILD packaging/omarchy/pods/.omarchy/pack
     [[ $status -eq 0 ]] || { cat step.log >&2; fail "the step failed for $path"; }
     expect_output packaging=true
     expect_output rust=false
+done
+
+printf '%s\n' 'Testing a change to each path that starts the Home Manager job'
+for path in flake.nix flake.lock packaging/nix/home-manager.nix packaging/nix/package.nix Cargo.lock crates/daemon/Cargo.toml \
+    tests/home-manager.nix tests/home-manager.sh .github/workflows/ci.yml; do
+    head=$(commit_change "home-manager-${path//[\/.]/-}" "$path")
+    run_filter pull_request "$base" "$head"
+    [[ $status -eq 0 ]] || { cat step.log >&2; fail "the step failed for $path"; }
+    expect_output home_manager=true
 done
 
 printf '%s\n' 'Testing a push, which runs every check'
