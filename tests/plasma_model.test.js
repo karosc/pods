@@ -191,14 +191,83 @@ Deno.test("optimistic values hold until the daemon agrees", () => {
   const status = Core.parseStatus(statusLine())
   const shown = Plasma.withField(status, "noiseMode", Core.NOISE_TRANSPARENCY)
   assertEq([shown.noiseMode, status.noiseMode], [2, 1], "copy leaves the source alone")
-  const pending = { field: "noiseMode", value: Core.NOISE_TRANSPARENCY }
-  const held = Plasma.settle(status, pending)
-  assertEq([held.status.noiseMode, held.pending], [2, pending], "old poll is held over")
-  const agreed = Plasma.settle(Core.parseStatus(statusLine({ noise_mode: 2 })), pending)
-  assertEq([agreed.status.noiseMode, agreed.pending], [2, null], "agreement clears")
-  assertEq(Plasma.settle(status, null).pending, null, "nothing pending")
-  assertEq(Plasma.settle(Core.parseStatus("{"), pending).status.noiseMode, -1, "bad line is not overridden")
-  assertEq(Plasma.settle(status, { field: "bogus", value: 1 }).status.bogus, undefined, "unknown field ignored")
+  const pending = Core.holdChange(null, "noiseMode", Core.NOISE_TRANSPARENCY)
+  const held = Core.settleHolds(status, pending)
+  assertEq([held.status.noiseMode, held.holds], [2, pending], "old poll is held over")
+  const agreed = Core.settleHolds(Core.parseStatus(statusLine({ noise_mode: 2 })), pending)
+  assertEq([agreed.status.noiseMode, agreed.holds], [2, null], "agreement clears")
+  assertEq(Core.settleHolds(status, null).holds, null, "nothing pending")
+  const unread = Core.settleHolds(Core.parseStatus("{"), pending)
+  assertEq([unread.status.noiseMode, unread.holds], [-1, pending], "bad line is not overridden and keeps the hold")
+  assertEq(Core.settleHolds(status, { bogus: 1 }).status.bogus, undefined, "unknown field ignored")
+})
+
+// Sample input: main.qml's own "    function name(args) {" blocks, each closed by a "    }" line at the same indent.
+function loadWidget(scope) {
+  const lines = Deno.readTextFileSync(
+    new URL("../packaging/plasma-widget/com.superwhisper.pods/contents/ui/main.qml", import.meta.url)).split("\n")
+  const kept = []
+  const names = []
+  let inFunction = false
+  for (const line of lines) {
+    if (line.startsWith("    function ")) {
+      inFunction = true
+      names.push(line.slice("    function ".length, line.indexOf("(")))
+    }
+    if (inFunction) kept.push(line)
+    if (inFunction && line === "    }") inFunction = false
+  }
+  // QML resolves the widget's properties by name, which a with block over the stub root reproduces.
+  return new Function("root", "with (root) {\n" + kept.join("\n") + "\nreturn { " + names.join(", ") + " }\n}")(scope)
+}
+
+function stubTimer() {
+  return { restarts: 0, restart() { this.restarts++ }, stop() {} }
+}
+
+Deno.test("a change to one control is never lost to a change to another", () => {
+  const started = []
+  const root = {
+    Model: Core, PodsModel: Plasma, daemonUp: true, status: Core.parseStatus(statusLine()), pending: null,
+    errorText: "", running: null, queued: [],
+    settleTimer: stubTimer(), settlePoll: stubTimer(), errorTimer: stubTimer(),
+    runner: { connectSource(command) { started.push(command) } },
+  }
+  const widget = loadWidget(root)
+  const prefix = 'PATH="$HOME/.local/bin:$PATH" pods '
+  // A middle click, then three presses in the popup while the first command still runs.
+  widget.setMode(Core.NOISE_TRANSPARENCY)
+  widget.setConversationAwareness(true)
+  widget.setOneBudAnc(true)
+  widget.setConversationAwareness(false)
+  assertEq(started, [prefix + "set noise transparency"], "one command runs at a time")
+  assertEq([root.status.noiseMode, root.status.conversationalAwareness, root.status.oneBudANC], [2, false, true],
+    "every change shows at once")
+  widget.commandFinished(1, "The AirPods are not in an ear.")
+  assertEq(started, [prefix + "set noise transparency", prefix + "status", prefix + "set one_bud_anc true"],
+    "a refusal re-reads and still sends the next waiting change")
+  assertEq([root.errorText, root.pending, root.settlePoll.restarts],
+    ["The AirPods are not in an ear.", { conversationalAwareness: false, oneBudANC: true }, 0],
+    "only the refused control lets go of its hold")
+  widget.applyStatus(0, statusLine({ conversational_awareness: true }))
+  assertEq([root.status.noiseMode, root.status.conversationalAwareness, root.status.oneBudANC], [1, false, true],
+    "the re-read shows the refused mode and keeps the waiting changes")
+  // A read that agrees with a waiting change lets go of its hold before the change goes out.
+  widget.applyStatus(0, statusLine())
+  assertEq(root.pending, { oneBudANC: true }, "the waiting change's hold was let go")
+  widget.commandFinished(0, "")
+  assertEq(started.at(-1), prefix + "set conversational_awareness false", "the last change to a control goes out last")
+  assertEq([root.status.conversationalAwareness, root.pending.conversationalAwareness], [false, false],
+    "a change that waited is held again as it goes out")
+  assertEq([root.queued, root.settlePoll.restarts], [[], 1], "the queue drains")
+  // Ear detection goes out first, so the newer switch change still waits after the refusal.
+  widget.setEarDetection(Core.EAR_DISABLED)
+  widget.setConversationAwareness(true)
+  widget.commandFinished(1, "The AirPods are not in an ear.")
+  assertEq([root.pending.conversationalAwareness, root.queued.map(entry => entry.field), started.at(-1)],
+    [true, ["conversationalAwareness"], prefix + "set ear_detection off"],
+    "a refusal keeps the hold of a newer change to the same control")
+  assertEq(root.pending.oneBudANC, true, "the refusal keeps the other control's hold")
 })
 
 Deno.test("errors delegate to Model.js and inline messages escape markup", () => {
@@ -210,4 +279,11 @@ Deno.test("errors delegate to Model.js and inline messages escape markup", () =>
   )
   assertEq(Plasma.inlineMessageText(""), "", "empty")
   assertEq(Plasma.inlineMessageText('<b>x</b> & "y"'), "<p>&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;</p>", "escaped")
+})
+
+Deno.test("the tooltip leads with a refused change while its message lasts", () => {
+  // The middle click and the wheel change the mode with the popup shut, so the refusal shows where the pointer is.
+  assertEq(Plasma.toolTipSubText("The AirPods are not in an ear.", "Adaptive", "18%"), "The AirPods are not in an ear.", "refusal")
+  assertEq(Plasma.toolTipSubText("", "Adaptive", "18%"), "Adaptive, 18%", "no refusal")
+  assertEq(Plasma.toolTipSubText("", "Not connected", ""), "Not connected", "no battery")
 })
