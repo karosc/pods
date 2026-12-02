@@ -194,6 +194,37 @@ PATH="$fixture/no-cmp:$PATH" "$uninstall" > result.log 2>&1
 if grep -Fq 'cmp was called' result.log; then exit 1; fi
 [[ ! -e $XDG_CONFIG_HOME/environment.d/60-pods-path.conf && ! -e $XDG_CONFIG_HOME/fish/conf.d/pods.fish ]]
 
+printf '%s\n' 'Testing byte-for-byte rc preservation across two install and uninstall cycles'
+printf '# Keep my settings\nexport KEEP=1\n' > "$fixture/before.bashrc"
+printf 'export KEEP=2\n\n\n' > "$fixture/before.zshrc"
+cp -- "$fixture/before.bashrc" "$HOME/.bashrc"
+cp -- "$fixture/before.zshrc" "$HOME/.zshrc"
+for cycle in first second; do
+    printf 'Checking rc files after the %s cycle\n' "$cycle"
+    "$install" --binary "$fixture/pods-good" > result.log 2>&1
+    grep -Fqx -- "$marker" "$HOME/.bashrc"
+    grep -Fqx -- "$marker" "$HOME/.zshrc"
+    "$uninstall" > result.log 2>&1
+    cmp -- "$fixture/before.bashrc" "$HOME/.bashrc"
+    cmp -- "$fixture/before.zshrc" "$HOME/.zshrc"
+done
+
+printf '%s\n' 'Testing rc files with an unterminated line, no content, or no file'
+printf 'export KEEP=1' > "$HOME/.bashrc"
+: > "$HOME/.zshrc"
+"$install" --binary "$fixture/pods-good" > result.log 2>&1
+grep -Fqx -- 'export KEEP=1' "$HOME/.bashrc"
+grep -Fqx -- "$marker" "$HOME/.bashrc"
+grep -Fqx -- "$marker" "$HOME/.zshrc"
+"$uninstall" > result.log 2>&1
+printf 'export KEEP=1\n' | cmp -- - "$HOME/.bashrc"
+cmp -- /dev/null "$HOME/.zshrc"
+mv -- "$HOME/.zshrc" "$fixture/empty.zshrc"
+"$install" --binary "$fixture/pods-good" > result.log 2>&1
+grep -Fqx -- "$marker" "$HOME/.zshrc"
+"$uninstall" > result.log 2>&1
+cmp -- /dev/null "$HOME/.zshrc"
+
 printf '%s\n' 'Testing that uninstall leaves rc files with only partial Pods blocks unchanged'
 mv -- "$HOME/.bashrc" "$fixture/saved.bashrc"
 mv -- "$HOME/.zshrc" "$fixture/saved.zshrc"
@@ -204,10 +235,43 @@ printf '%s\nexport KEEP=1\n%s\n%s\n%s\n%s\n%s\nexport KEEP=1\n%s' "$marker" "$ma
 printf '%s\n%s\nexport KEEP=1\n%s\n%s\n%s\n%s\n%s\n%s\n%s' "$marker" "$export_line" "$marker" "$export_line" "$marker" "$export_line" "$export_line" "$marker" "$export_line" > "$HOME/.zshrc"
 cp -- "$HOME/.bashrc" "$fixture/partial.bashrc"
 cp -- "$HOME/.zshrc" "$fixture/partial.zshrc"
+"$install" --binary "$fixture/pods-good" > result.log 2>&1
+cmp -- "$fixture/partial.bashrc" "$HOME/.bashrc"
+cmp -- "$fixture/partial.zshrc" "$HOME/.zshrc"
 PATH="$fixture/no-cmp:$PATH" "$uninstall" > result.log 2>&1
 if grep -Fq 'cmp was called' result.log; then exit 1; fi
 cmp -- "$fixture/partial.bashrc" "$HOME/.bashrc"
 cmp -- "$fixture/partial.zshrc" "$HOME/.zshrc"
+
+printf '%s\n' 'Testing that removing complete blocks preserves adjacent partial blocks'
+for rc in .bashrc .zshrc; do
+    {
+        printf '%s\n' "$marker" "$export_line" "$close_line"
+        cat -- "$fixture/partial$rc"
+        printf '\n%s\n%s\n%s\n%s\n%s\n' "$marker" "$export_line" "$marker" "$export_line" "$close_line"
+    } > "$HOME/$rc"
+done
+PATH="$fixture/no-cmp:$PATH" "$uninstall" > result.log 2>&1
+if grep -Fq 'cmp was called' result.log; then exit 1; fi
+for rc in .bashrc .zshrc; do
+    {
+        cat -- "$fixture/partial$rc"
+        printf '\n%s\n%s\n' "$marker" "$export_line"
+    } | cmp -- - "$HOME/$rc"
+done
+
+printf '%s\n' 'Testing that rc cleanup needs no scratch file in the runtime folder'
+mkdir -m 0500 -- "$fixture/read-only-runtime"
+for rc in .bashrc .zshrc; do
+    {
+        cat -- "$fixture/before$rc"
+        printf '%s\n' "$marker" "$export_line" "$close_line"
+    } > "$HOME/$rc"
+done
+XDG_RUNTIME_DIR="$fixture/read-only-runtime" "$uninstall" > result.log 2>&1
+if grep -Fq 'could not update' result.log; then exit 1; fi
+cmp -- "$fixture/before.bashrc" "$HOME/.bashrc"
+cmp -- "$fixture/before.zshrc" "$HOME/.zshrc"
 mv -f -- "$fixture/saved.bashrc" "$HOME/.bashrc"
 mv -f -- "$fixture/saved.zshrc" "$HOME/.zshrc"
 remove_fixture_file "$fixture/partial.bashrc"
