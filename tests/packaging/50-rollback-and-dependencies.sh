@@ -212,15 +212,23 @@ STUB
 done
 
 printf '%s\n' 'Testing the BlueZ hint when BlueZ does not answer'
-cp -- stubs/busctl stubs/busctl.orig
-printf '#!/bin/sh\nexit 1\n' > stubs/busctl
-chmod 0755 -- stubs/busctl
-"$install" --binary "$fixture/pods-good" > result.log 2>&1
-mv -f -- stubs/busctl.orig stubs/busctl
+PODS_TEST_NO_BLUEZ=1 "$install" --binary "$fixture/pods-good" > result.log 2>&1
 if grep -Fq 'BlueZ experimental monitoring is off' result.log; then exit 1; fi
 grep -Fq 'Pods could not ask BlueZ about hci0' result.log
 grep -Fq 'run omarchy pkg add pods or rerun the unpinned web installer' result.log
 "$uninstall"
+
+printf '%s\n' 'Testing the BlueZ probes with real busctl against a BlueZ that never answers'
+# A distribution container may lack a program this case needs or a passwd entry for its uid, so only there it may skip.
+if ((distro_check)) && ! bluez_bus_can_run; then
+    printf '%s\n' 'Skipped: this container cannot run the real busctl case'
+else
+    bluez_bus_can_run
+    bluez_bus_case silent "$install" --binary "$fixture/pods-good"
+    "$uninstall"
+    bluez_bus_case activatable "$install" --binary "$fixture/pods-good"
+    "$uninstall"
+fi
 
 printf '%s\n' 'Testing that the librepods binary goes only when its unit runs it from the home'
 legacy_unit="$XDG_CONFIG_HOME/systemd/user/librepods.service"
