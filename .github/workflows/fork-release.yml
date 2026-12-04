@@ -1,0 +1,73 @@
+name: Fork Release
+
+on:
+  push:
+    tags: ["v*-hr.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: packaging/ci/apt-install.sh pipewire pipewire-bin zstd
+      - run: cargo build --release --locked -p pods
+      - env:
+          ARCH: ${{ matrix.arch }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          printed=$(target/release/pods --version)
+          version=${printed#pods }
+          if [[ "$REF_TYPE" == tag && "$REF_NAME" != "v$version" ]]; then
+            printf 'tag %s disagrees with binary version %s\n' "$REF_NAME" "$version" >&2
+            exit 1
+          fi
+          packaging/package.sh --arch "$ARCH" --version "$version"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pods-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pods-*
+          merge-multiple: true
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=${TAG#v}
+          (cd dist && sha256sum --check --strict ./*.tar.zst.sha256)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$TAG" \
+            "dist/pods-linux-x86_64-$VERSION.tar.zst" "dist/pods-linux-x86_64-$VERSION.tar.zst.sha256" \
+            "dist/pods-linux-aarch64-$VERSION.tar.zst" "dist/pods-linux-aarch64-$VERSION.tar.zst.sha256"
