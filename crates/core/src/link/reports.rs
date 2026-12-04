@@ -76,6 +76,10 @@ impl Machine {
                 .collect(),
             Incoming::UplinkState(uplink) => vec![Action::Signal(Signal::Uplink(uplink))],
             Incoming::Awareness(awareness) => vec![Action::Signal(Signal::Awareness(awareness))],
+            Incoming::HeartRate(sample) => {
+                state.heart_rate_bpm = Some(sample.bpm);
+                Vec::new()
+            }
             Incoming::Uplink(_) | Incoming::Other { .. } | Incoming::Foreign => Vec::new(),
         }
     }

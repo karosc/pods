@@ -98,6 +98,7 @@ proptest! {
             Command::SetNoise(_)
             | Command::SetAdaptiveLevel(_)
             | Command::SetOneBudAnc(_)
+            | Command::SetHeartRate(_)
             | Command::Connect
             | Command::Disconnect
             | Command::Forget
@@ -121,6 +122,7 @@ proptest! {
             | Command::SetConversationalAwareness(_)
             | Command::SetOneBudAnc(_)
             | Command::SetAdaptiveLevel(_)
+            | Command::SetHeartRate(_)
             | Command::Connect
             | Command::Disconnect
             | Command::Forget => Outcome::Refused(CommandError::NotConnected),

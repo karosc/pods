@@ -51,6 +51,8 @@ pub struct Capabilities {
     pub is_headset: bool,
     /// Known AirPods report wear, including head detection on AirPods Max.
     pub ear_detection: bool,
+    /// AirPods Pro 3 PPG heart-rate sensor.
+    pub heart_rate: bool,
 }
 
 /// Apple's published model numbers (support.apple.com/en-us/109525), sorted by model number.
@@ -276,13 +278,17 @@ impl Model {
                 is_pro_series: true,
                 ..listening_modes
             },
-            Self::AirPodsPro2Lightning | Self::AirPodsPro2USBC | Self::AirPodsPro3 => {
-                Capabilities {
-                    one_bud_anc: true,
-                    is_pro_series: true,
-                    ..h2_listening
-                }
-            }
+            Self::AirPodsPro2Lightning | Self::AirPodsPro2USBC => Capabilities {
+                one_bud_anc: true,
+                is_pro_series: true,
+                ..h2_listening
+            },
+            Self::AirPodsPro3 => Capabilities {
+                one_bud_anc: true,
+                is_pro_series: true,
+                heart_rate: true,
+                ..h2_listening
+            },
         }
     }
 }

@@ -40,6 +40,10 @@ pub struct State {
     pub mic_models: MicModels,
     pub audio_server: AudioServer,
     pub advert_intake: AdvertIntake,
+    /// Whether the user enabled the AirPods Pro 3 PPG heart-rate stream on the current link.
+    pub heart_rate_enabled: bool,
+    /// Latest validated heart-rate reading in BPM (`None` before a locked reading arrives).
+    pub heart_rate_bpm: Option<u8>,
 }
 
 impl Default for State {
@@ -67,6 +71,8 @@ impl Default for State {
             mic_models: MicModels::default(),
             audio_server: AudioServer::Idle,
             advert_intake: AdvertIntake::Paused,
+            heart_rate_enabled: false,
+            heart_rate_bpm: None,
         }
     }
 }
@@ -85,6 +91,8 @@ impl State {
         self.primary = None;
         self.lid_state = LidState::default();
         self.advert_device = None;
+        self.heart_rate_enabled = false;
+        self.heart_rate_bpm = None;
     }
 
     /// Whether the model offers Off as a listening mode.

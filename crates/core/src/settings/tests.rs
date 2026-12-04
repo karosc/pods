@@ -135,7 +135,7 @@ fn a_word_the_key_does_not_take_is_bad_value() {
 
 #[test]
 fn values_lists_every_word_each_key_takes() {
-    let table: [(&str, Option<&[&str]>); 8] = [
+    let table: [(&str, Option<&[&str]>); 9] = [
         (
             NOISE,
             Some(&["off", "anc", "transparency", "adaptive", "cycle"]),
@@ -146,6 +146,7 @@ fn values_lists_every_word_each_key_takes() {
         (ADAPTIVE_LEVEL, None),
         (NOTIFICATIONS, Some(&["true", "false"])),
         (MICROPHONE, Some(&["auto", "always", "off"])),
+        (HEART_RATE, Some(&["true", "false"])),
         ("volume", None),
     ];
     for (key, _) in KEYS {

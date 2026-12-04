@@ -26,6 +26,9 @@ pub const FEATURES_ACK_PREFIX: [u8; 6] = [0x04, 0x00, 0x04, 0x00, 0x2b, 0x00];
 
 /// The dynamic PSM for the AAP control channel.
 pub const CONTROL_PSM: u16 = 0x1001;
+/// Incoming L2CAP MTU for the control channel.
+/// The 672-byte L2CAP default drops ~920-byte AirPods Pro 3 `RTBuddy` descriptors; 1691 matches iOS.
+pub const CONTROL_IMTU: u16 = 1691;
 
 /// `ATT` in the Bluetooth Assigned Numbers list of PSMs.
 pub const ATT_PSM: u16 = 0x001F;

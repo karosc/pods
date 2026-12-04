@@ -20,6 +20,7 @@ pub mod error;
 #[cfg(test)]
 mod fixture;
 pub mod handshake;
+pub mod heart_rate;
 pub mod keys;
 pub mod metadata;
 pub mod model;

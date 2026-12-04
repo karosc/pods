@@ -9,7 +9,7 @@ use std::task::Poll;
 
 use pods_core::command::{Command, CommandError, NoiseTarget, Outcome};
 use pods_core::settings::{
-    self, ADAPTIVE_LEVEL, CONVERSATIONAL_AWARENESS, EAR_DETECTION, MICROPHONE, NOISE,
+    self, ADAPTIVE_LEVEL, CONVERSATIONAL_AWARENESS, EAR_DETECTION, HEART_RATE, MICROPHONE, NOISE,
     NOTIFICATIONS, ONE_BUD_ANC,
 };
 use pods_core::state::{MicCounts, State};
@@ -211,6 +211,10 @@ async fn first_of<F: Future>(
 
 /// All but the constant `ApiVersion`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is its own D-Bus boolean property"
+)]
 struct Properties {
     connected: bool,
     device_name: String,
@@ -232,6 +236,8 @@ struct Properties {
     mic_start_failures: u32,
     mic_source: String,
     mic_counts: MicCounts,
+    heart_rate_enabled: bool,
+    heart_rate_bpm: u8,
 }
 
 impl Properties {
@@ -276,10 +282,12 @@ impl Properties {
             mic_start_failures: state.microphone.start_failures(),
             mic_source: state.mic_source(),
             mic_counts: state.microphone.counts(),
+            heart_rate_enabled: state.heart_rate_enabled,
+            heart_rate_bpm: state.heart_rate_bpm.unwrap_or(0),
         }
     }
 
-    fn values(&self) -> [(&'static str, Variant<'_>); 24] {
+    fn values(&self) -> [(&'static str, Variant<'_>); 26] {
         [
             ("Connected", Variant::from(self.connected)),
             ("DeviceName", Variant::from(self.device_name.as_str())),
@@ -311,6 +319,8 @@ impl Properties {
             ),
             ("MicLimited", Variant::from(self.mic_counts.limited)),
             ("MicNonfinite", Variant::from(self.mic_counts.nonfinite)),
+            ("HeartRateEnabled", Variant::from(self.heart_rate_enabled)),
+            ("HeartRateBpm", Variant::from(self.heart_rate_bpm)),
         ]
     }
 
@@ -480,6 +490,16 @@ impl Pods {
         self.now().mic_counts.nonfinite
     }
 
+    #[zbus(property)]
+    fn heart_rate_enabled(&self) -> bool {
+        self.now().heart_rate_enabled
+    }
+
+    #[zbus(property)]
+    fn heart_rate_bpm(&self) -> u8 {
+        self.now().heart_rate_bpm
+    }
+
     async fn set_noise_mode(&self, mode: &str) -> Result<&'static str, CallError> {
         self.set(NOISE, mode).await
     }
@@ -507,6 +527,10 @@ impl Pods {
 
     async fn set_microphone(&self, preference: &str) -> Result<&'static str, CallError> {
         self.set(MICROPHONE, preference).await
+    }
+
+    async fn set_heart_rate(&self, enabled: bool) -> Result<&'static str, CallError> {
+        self.set(HEART_RATE, &enabled.to_string()).await
     }
 
     async fn connect(&self) -> Result<&'static str, CallError> {

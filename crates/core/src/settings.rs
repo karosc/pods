@@ -33,6 +33,8 @@ pub const NOTIFICATIONS: &str = "notifications";
 
 pub const MICROPHONE: &str = "microphone";
 
+pub const HEART_RATE: &str = "heart_rate";
+
 const NOISE_WORDS: [&str; 5] = [
     NoiseTarget::Mode(NoiseMode::Off).word(),
     NoiseTarget::Mode(NoiseMode::Anc).word(),
@@ -53,7 +55,7 @@ const MICROPHONE_WORDS: [&str; 3] = [
     MicPref::Off.word(),
 ];
 
-const KEYS: [(&str, Family); 7] = [
+const KEYS: [(&str, Family); 8] = [
     (NOISE, Family::Words("noise", &NOISE_WORDS)),
     (EAR_DETECTION, Family::Words("ear", &EAR_WORDS)),
     (CONVERSATIONAL_AWARENESS, Family::Switch("ca")),
@@ -64,6 +66,7 @@ const KEYS: [(&str, Family); 7] = [
         Family::DaemonSwitch(Command::SetNotifications),
     ),
     (MICROPHONE, Family::Microphone),
+    (HEART_RATE, Family::DaemonSwitch(Command::SetHeartRate)),
 ];
 
 /// What a switch takes, each with the legacy word that sets it.
@@ -127,6 +130,7 @@ pub fn action(name: &str) -> Result<Command, CommandError> {
             | Command::SetOneBudAnc(_)
             | Command::SetAdaptiveLevel(_)
             | Command::SetNotifications(_)
+            | Command::SetHeartRate(_)
             | Command::SetMicrophone(_)
             | Command::Reopen,
         )

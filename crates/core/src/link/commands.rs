@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use pods_proto::control::{ControlCommand, ControlId};
+use pods_proto::heart_rate;
 use pods_proto::model::Capabilities;
 use pods_proto::noise::NoiseMode;
 
@@ -112,6 +113,8 @@ pub(super) struct ChannelSettings {
     pub(super) off_option_enabled: bool,
     /// One per entry of `HELD`, in its order.
     holds: [Option<Hold>; HELD.len()],
+    /// Rolling sequence counter (`1..=127`) for `RTBuddy` heart-rate stream control frames.
+    heart_rate_seq: u8,
 }
 
 impl ChannelSettings {
@@ -186,6 +189,7 @@ enum Handling {
     /// Not a setting of the pods: answered as it is with no link.
     AsWithoutLink,
     Write(Setting),
+    HeartRate(bool),
 }
 
 impl Machine {
@@ -216,6 +220,27 @@ impl Machine {
                     ));
                 }
                 actions.push(Action::Send(setting.frame().encode()));
+                actions
+            }
+            Handling::HeartRate(enabled) => {
+                let next_seq = self.channel_settings.heart_rate_seq.rem_euclid(127).saturating_add(1);
+                self.channel_settings.heart_rate_seq = next_seq;
+                state.heart_rate_enabled = enabled;
+                if !enabled {
+                    state.heart_rate_bpm = None;
+                }
+                let mut actions: Vec<Action> = if enabled {
+                    heart_rate::enable_packets(next_seq)
+                        .into_iter()
+                        .map(Action::Send)
+                        .collect()
+                } else {
+                    heart_rate::disable_packets(next_seq)
+                        .into_iter()
+                        .map(Action::Send)
+                        .collect()
+                };
+                actions.push(resolve(ticket, Outcome::Sent));
                 actions
             }
         }
@@ -259,6 +284,13 @@ fn handling(state: &State, noise_known: bool, command: Command) -> Handling {
             let adaptive = noise_known && state.noise_mode == NoiseMode::Adaptive;
             if features.adaptive && adaptive {
                 Handling::Write(Setting::AdaptiveLevel(level))
+            } else {
+                Handling::Refuse(CommandError::NotSupported)
+            }
+        }
+        Command::SetHeartRate(enabled) => {
+            if features.heart_rate {
+                Handling::HeartRate(enabled)
             } else {
                 Handling::Refuse(CommandError::NotSupported)
             }

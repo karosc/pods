@@ -646,6 +646,8 @@ fn reset_device_clears_the_link_fields_and_keeps_preferences() {
         mic_models: confirmed_models(),
         audio_server: AudioServer::Up,
         advert_intake: AdvertIntake::Listening,
+        heart_rate_enabled: true,
+        heart_rate_bpm: Some(72),
     };
     let kept = state.clone();
     state.reset_device();
@@ -662,6 +664,8 @@ fn reset_device_clears_the_link_fields_and_keeps_preferences() {
             primary: None,
             lid_state: LidState::Unknown,
             advert_device: None,
+            heart_rate_enabled: false,
+            heart_rate_bpm: None,
             ..kept
         }
     );

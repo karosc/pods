@@ -637,6 +637,10 @@ impl Machine {
     fn enter(&mut self, state: &mut State, phase: Phase) {
         self.phase = phase;
         state.connected = matches!(phase, Phase::Up { .. });
+        if !state.connected {
+            state.heart_rate_enabled = false;
+            state.heart_rate_bpm = None;
+        }
     }
 
     fn open(&mut self, state: &mut State, device: BdAddr, attempt: Attempt) -> Vec<Action> {

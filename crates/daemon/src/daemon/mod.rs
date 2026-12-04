@@ -37,7 +37,7 @@ use pods_core::case_memory::CaseMemory;
 use pods_core::link::SavedKeys;
 use pods_core::prefs::Prefs;
 use pods_core::status::to_status_line;
-use pods_proto::packets::{ATT_PSM, CONTROL_PSM};
+use pods_proto::packets::{ATT_PSM, CONTROL_IMTU, CONTROL_PSM};
 use pods_sys::l2cap;
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -136,7 +136,7 @@ async fn serve(paths: Paths) -> ExitCode {
     let (link, inputs) = link::queue();
     let hub = Hub::new(link.clone(), startup.loaded.clone().into_state());
     let (requests, watcher_requests) = mpsc::channel(link::REQUEST_QUEUE);
-    let connector = connector_on(CONTROL_PSM);
+    let connector = connector_with_imtu(CONTROL_PSM, CONTROL_IMTU);
     let (notices, notice_queue) = notify::queue();
     let (stop_notifier, notifier_stops) = oneshot::channel();
     let (prefs, prefs_changes) = watch::channel(startup.loaded);
@@ -264,6 +264,11 @@ async fn stop_bus(task: JoinHandle<()>) {
 /// Dials one of the pods' channels, by its PSM, inside the link's connect timeout.
 fn connector_on(psm: u16) -> link::Connector {
     Arc::new(move |device| l2cap::connect(device, psm, link::CONNECT_TIMEOUT))
+}
+
+/// Dials one of the pods' channels with an explicit incoming L2CAP MTU.
+fn connector_with_imtu(psm: u16, imtu: u16) -> link::Connector {
+    Arc::new(move |device| l2cap::connect_with_imtu(device, psm, link::CONNECT_TIMEOUT, imtu))
 }
 
 /// The socket's lock, or the code to exit with when a daemon already serves or starts there.
